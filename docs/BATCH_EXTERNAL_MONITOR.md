@@ -52,6 +52,55 @@
 또는 대상 watchdog 실행을 찾기 전까지 미확인을 유지하고 변화만 보고한다.
 미확인 요청을 임의 TTL 만료로 실패/미발송으로 바꾸지 않는다.
 
+### 미확인 전송과 후속 점검의 목적 충족을 구분한다 (2026-11-30)
+
+`request_unknown`은 원래 POST의 전달 결과이다. 이후의 모든 회차에 대한 영구 중지
+명령은 아니다. 원래 전달 결과를 확인하는 경로와, 같은 점검 목적을 이미 수행한
+후속 controller를 확인하는 경로를 분리한다.
+
+- 같은 저장소 main의 정확한 `batch-watchdog.yml` 실행과 최신 attempt의 원본
+  `batch-watchdog-<runId>-<attempt>` ZIP을 검증한다. artifact ID·이름·크기·SHA-256,
+  run/attempt/저장소/브랜치, 실행 시각과 보고서 시각을 묶는다. 원래 run의 head SHA와
+  실제 checkout하여 검토한 정책 SHA는 서로 다른 사실로 기록한다.
+- 후속 실행은 완료된 apply 검사여야 한다. 실제 검사 시각은 원래 POST 시도보다
+  늦어야 하며, 원래 요청이 검사하려던 모든 대상의 같은 회차 또는 더 최신 회차를
+  완전하게 검사했어야 한다. 누락된 대상, 조회 실패, 불완전 이력, 미확인 mutation,
+  변조된 증거가 있으면 보류를 유지한다.
+- 이벤트가 `schedule` 또는 신뢰된 `workflow_run`이라는 이유만으로 배제하지 않는다.
+  이 경로는 원래 POST와 실행을 연결하는 전달 확인이 아니라, 동일 목적의 후속
+  검사가 실제 이루어졌다는 확인이다. 관리자 모니터링 실행은 대체 증거가 아니다.
+- 이 경우 원래 요청의 `requestOutcome=unconfirmed`와 HTTP 오류를 이력에 보존하고
+  `disposition=superseded_by_verified_controller`, `intentSatisfied=true` 및 후속
+  run/attempt/artifact 증거를 기록한 뒤 `pendingGate`만 종료한다. 원래 POST가
+  성공·실패·미발송이었다고 바꾸지 않는다. `controllerRequestReconciled`를 전달
+  성공으로 오해할 수 있는 값으로 변경하지 않는다.
+- 이 판단 자체는 실행 허가도, 현재 회차 게시 성공도 아니다. 새 회차가 미완료면
+  검증된 gate가 **현재 시각에** 전체 이력 두 번, 활성 작업, 15분 cooldown, rolling
+  1시간 2회 상한, main/중지/회차 경계를 다시 검사한 뒤에만 새 요청을 할 수 있다.
+  후속 검사 당시의 `active`는 게시 성공이 아니며 원래 상태로 보존한다.
+
+`scripts/batch_wakeup_reconciliation.py`는 이 판단을 증거 파일로 재현하는 읽기 전용
+검증기이다. 결과의 `authorizesDispatch=false`와 `publicationVerified=false`는 항상
+유지한다. 원본 ZIP 검증 없이 JSON의 임의 true 값만으로 증거 검증을 대신하지 않는다.
+정기 점검은 매번 원래 미확인 요청 자체를 반복 다운로드하는 데 예산을 쓰기 전에
+이후의 알려진 controller 검사 증거를 함께 대조한다.
+
+로컬 검증이 가능한 환경에서는 연결된 도구로 받은 정확한 실행 메타데이터와 완전한
+해당 run의 artifact 목록에서 선택한 메타데이터, 원본 ZIP을 사용한다. 검증기는
+네트워크나 운영 쓰기 없이 아래와 같이 실행한다.
+
+```sh
+python scripts/batch_wakeup_reconciliation.py \
+  --gate-run gate-run.json --gate-artifact gate-artifact.json --gate-archive gate.zip \
+  --controller-run controller-run.json --controller-artifact controller-artifact.json \
+  --controller-archive controller.zip
+```
+
+`--controller-policy-revision`은 실제 job checkout 로그를 별도로 검증했을 때만
+제공한다. run head를 확인 없이 이 옵션에 복사하지 않는다. 검증기는 입력된 정확한
+ZIP을 검사하며 원격 artifact 목록의 완전성을 자체 주장하지 않는다. 결과가
+`superseded_by_verified_controller`일 때만 해당 목적 충족 이력을 저장할 수 있다.
+
 개별 배치의 실패, 조사 자체의 실패, 정상 보호 조건에 따른 보류를 구분한다.
 `retry_budget`은 상한 때문에 요청하지 않은 결과이며 게시 정상이라는 뜻이 아니다.
 `inspection_failed`와 `request_unknown`은 기동 작업에서도 비정상 종료로 남긴다.
