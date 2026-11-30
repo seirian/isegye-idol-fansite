@@ -35,7 +35,9 @@ jobs:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
         with: {ref: main, persist-credentials: false}
       - name: Verify guarded inspection and dispatch boundaries
-        run: python -m unittest discover -s tests -p 'test_batch_watchdog*.py' -v
+        run: |
+          python -m unittest discover -s tests -p 'test_batch_watchdog*.py' -v
+          python -m unittest discover -s tests -p 'test_batch_wakeup_reconciliation.py' -v
       - name: Inspect complete controller history before any wakeup
         env:
           GH_TOKEN: ${{ github.token }}
