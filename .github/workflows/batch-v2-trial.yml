@@ -1,0 +1,134 @@
+name: Batch V2 - isolated 72-hour trial
+on:
+  push:
+    branches: [experiment/batch-v2-72h]
+    paths: ['trial/requests/batch-v2-20261130/*.json']
+permissions:
+  contents: read
+concurrency:
+  # Different immutable requests never replace one another in a single pending queue.
+  group: batch-v2-isolated-${{ github.sha }}
+  cancel-in-progress: false
+jobs:
+  pause-policy:
+    if: github.repository == 'seirian/isegye-idol-fansite' && github.ref == 'refs/heads/experiment/batch-v2-72h'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 3
+    permissions: {}
+    environment:
+      name: production
+      deployment: false
+    outputs:
+      snapshot: ${{ steps.policy.outputs.snapshot }}
+    steps:
+      # Fixed inline code only. No checkout, credentials, deployment, or source reads.
+      - name: Read effective pause variables without creating a deployment
+        id: policy
+        env:
+          PRODUCTION_PAUSED: ${{ vars.PRODUCTION_PAUSED }}
+          ISEGYE_ALBUMS_PAUSED: ${{ vars.ISEGYE_ALBUMS_PAUSED }}
+          ISEGYE_SCHEDULE_PAUSED: ${{ vars.ISEGYE_SCHEDULE_PAUSED }}
+          ISEGYE_MUSIC_PAUSED: ${{ vars.ISEGYE_MUSIC_PAUSED }}
+          ISEGYE_HISTORY_PAUSED: ${{ vars.ISEGYE_HISTORY_PAUSED }}
+          ISEGYE_PLAYGROUND_PAUSED: ${{ vars.ISEGYE_PLAYGROUND_PAUSED }}
+          ISEGYE_VIDEO_CATALOG_PAUSED: ${{ vars.ISEGYE_VIDEO_CATALOG_PAUSED }}
+        run: |
+          python - <<'PY'
+          import datetime, json, os
+          def flag(name):
+              return {'true': True, 'false': False, '': False}.get(os.environ.get(name))
+          variables = {'capture': 'ISEGYE_ALBUMS_PAUSED', 'albums': 'ISEGYE_ALBUMS_PAUSED',
+              'schedule': 'ISEGYE_SCHEDULE_PAUSED', 'music': 'ISEGYE_MUSIC_PAUSED',
+              'history': 'ISEGYE_HISTORY_PAUSED', 'playground': 'ISEGYE_PLAYGROUND_PAUSED',
+              'catalog': 'ISEGYE_VIDEO_CATALOG_PAUSED', 'production': 'PRODUCTION_PAUSED'}
+          snapshot = {'schemaVersion': 1, 'repository': os.environ['GITHUB_REPOSITORY'],
+              'checkedAt': datetime.datetime.now(datetime.timezone.utc).isoformat(),
+              'pauses': {'trial': False, 'global': flag('PRODUCTION_PAUSED'),
+                         'batches': {key: flag(value) for key, value in variables.items()}},
+              'provenance': {'source': 'github-actions-environment-variables',
+                  'environment': 'production', 'deployment': False,
+                  'runId': int(os.environ['GITHUB_RUN_ID']), 'runAttempt': int(os.environ['GITHUB_RUN_ATTEMPT']),
+                  'headSha': os.environ['GITHUB_SHA']}}
+          with open(os.environ['GITHUB_OUTPUT'], 'a') as output:
+              output.write('snapshot=' + json.dumps(snapshot, separators=(',', ':')) + '\n')
+          PY
+  shadow:
+    needs: pause-policy
+    if: github.repository == 'seirian/isegye-idol-fansite' && github.ref == 'refs/heads/experiment/batch-v2-72h'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 14
+    permissions:
+      contents: write
+      actions: read
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          ref: ${{ github.sha }}
+          fetch-depth: 2
+          persist-credentials: false
+      - name: Install pinned public parser and test dependency
+        run: python -m pip install beautifulsoup4==4.14.3 PyYAML==6.0.3
+      - name: Verify the isolated state machine and fault scenarios
+        run: python -m unittest discover -s tests -p 'test_batch_v2_*.py' -v
+      - name: Bind one immutable request to its exact push and pause snapshot
+        id: prepare
+        env:
+          POLICY_JSON: ${{ needs.pause-policy.outputs.snapshot }}
+          PRODUCTION_PAUSED: ${{ vars.PRODUCTION_PAUSED }}
+          ISEGYE_ALBUMS_PAUSED: ${{ vars.ISEGYE_ALBUMS_PAUSED }}
+          ISEGYE_SCHEDULE_PAUSED: ${{ vars.ISEGYE_SCHEDULE_PAUSED }}
+          ISEGYE_MUSIC_PAUSED: ${{ vars.ISEGYE_MUSIC_PAUSED }}
+          ISEGYE_HISTORY_PAUSED: ${{ vars.ISEGYE_HISTORY_PAUSED }}
+          ISEGYE_PLAYGROUND_PAUSED: ${{ vars.ISEGYE_PLAYGROUND_PAUSED }}
+          ISEGYE_VIDEO_CATALOG_PAUSED: ${{ vars.ISEGYE_VIDEO_CATALOG_PAUSED }}
+        run: |
+          python scripts/batch_v2_request.py select --config-path trial/config.json --pause-output /tmp/batch-v2-pause.json
+      - name: Record request receipt before isolated collection
+        id: execute
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: >-
+          python scripts/batch_v2_trial.py execute
+          --config-path trial/config.json --request-path '${{ steps.prepare.outputs.request_path }}'
+          --pause-path /tmp/batch-v2-pause.json --output-dir /tmp/batch-v2-output
+          --budget-path /tmp/batch-v2-budget.json
+      - name: Preserve V2-only source evidence and receipts
+        if: always() && steps.prepare.outcome == 'success'
+        id: artifact
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: batch-v2-shadow-${{ github.run_id }}-${{ github.run_attempt }}
+          path: |
+            /tmp/batch-v2-output/batch-v2-capture.json
+            /tmp/batch-v2-output/batch-v2-report.json
+            /tmp/batch-v2-output/batch-v2-receipt.json
+          retention-days: 14
+          if-no-files-found: error
+      - name: Independently read back the exact archive before confirming completion
+        if: always() && steps.artifact.outputs.artifact-id != '' && steps.prepare.outcome == 'success'
+        id: finalize
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TRIAL_ARTIFACT_ID: ${{ steps.artifact.outputs.artifact-id }}
+          TRIAL_ARTIFACT_DIGEST: ${{ steps.artifact.outputs.artifact-digest }}
+        run: >-
+          python scripts/batch_v2_trial.py finalize
+          --config-path trial/config.json --request-path '${{ steps.prepare.outputs.request_path }}'
+          --output-dir /tmp/batch-v2-output --budget-path /tmp/batch-v2-budget.json
+          --artifact-id "$TRIAL_ARTIFACT_ID"
+          --artifact-name 'batch-v2-shadow-${{ github.run_id }}-${{ github.run_attempt }}'
+          --artifact-digest "sha256:$TRIAL_ARTIFACT_DIGEST"
+      - name: Preserve final verification and actual shared REST accounting
+        if: always() && steps.prepare.outcome == 'success'
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: batch-v2-verification-${{ github.run_id }}-${{ github.run_attempt }}
+          path: |
+            /tmp/batch-v2-output/batch-v2-verification.json
+            /tmp/batch-v2-budget.json
+          retention-days: 14
+          if-no-files-found: warn
+      - name: Summarize the isolated result
+        if: always()
+        run: |
+          python scripts/batch_v2_request.py summarize --output-dir /tmp/batch-v2-output --budget-path /tmp/batch-v2-budget.json
