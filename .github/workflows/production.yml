@@ -44,9 +44,11 @@ jobs:
           composer audit --working-dir=auth --no-dev
           php tests/auth/store_test.php
           php tests/auth/jwt_test.php
+      - name: Install pinned source validation dependencies
+        run: python -m pip install tinycss2==1.4.0 beautifulsoup4==4.14.3 pillow==11.3.0 PyYAML==6.0.3
       - name: Validate source, isolation and rollback
+        id: validation
         run: |
-          python -m pip install tinycss2==1.4.0 beautifulsoup4==4.14.3 pillow==11.3.0 PyYAML==6.0.3
           npm test
           GITHUB_REF=refs/heads/feature/playground DEPLOY_ENV=preview python scripts/build_playground.py
           GITHUB_REF=refs/heads/feature/fanmade DEPLOY_ENV=preview python scripts/build_fanmade.py
@@ -131,6 +133,9 @@ jobs:
           retention-days: 7
       - name: Record classified preparation failure without hiding collection results
         if: always()
+        env:
+          BATCH_STAGE_OUTCOME: ${{ job.status }}
+          BATCH_VALIDATION_OUTCOME: ${{ steps.validation.outcome }}
         run: python scripts/batch_failure_evidence.py --workflow production.yml --stage prepare
       - name: Preserve bounded preparation evidence
         if: always()
@@ -213,6 +218,8 @@ jobs:
           ISEGYE_GOOGLE_CLIENT_ID: ${{ vars.ISEGYE_GOOGLE_CLIENT_ID || secrets.ISEGYE_GOOGLE_CLIENT_ID }}
       - name: Record classified publication failure
         if: always()
+        env:
+          BATCH_STAGE_OUTCOME: ${{ job.status }}
         run: python scripts/batch_failure_evidence.py --workflow production.yml --stage deploy
       - name: Record the actual publication evidence producer
         if: always()
@@ -321,12 +328,18 @@ jobs:
       - name: Keep inspection failure visible after publishing diagnostics
         if: always() && steps.inspection.outcome != 'success'
         run: exit 1
+      - name: Record incomplete monitor installation without hiding the publication result
+        if: always()
+        env:
+          BATCH_STAGE_OUTCOME: ${{ job.status }}
+        run: python scripts/batch_failure_evidence.py --workflow production.yml --stage install-monitor
       - name: Preserve independent monitor installation evidence
         if: always()
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         with:
           name: isegye-production-monitor-evidence-${{ github.run_id }}-${{ github.run_attempt }}
           path: |
+            batch-failure.json
             batch-monitor-deployment.json
             batch-monitor-inspection.json
             production-publication-reference.json
