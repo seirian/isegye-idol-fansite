@@ -261,6 +261,10 @@ def source_probe(state_root):
     report = {"status": "complete" if all(x.get("ok") for x in results.values()) else "incomplete",
               "checkedAt": datetime.now(UTC).isoformat(), "sourceSlot": due.isoformat(),
               "runtimeSha256": runtime_digest(ROOT), "trialStarted": False,
+              "networkPolicy": {"mode": "direct_dns_resolved_https", "proxyEnvironmentUsed": False,
+                                "proxyVariablesPresent": [key for key in (
+                                    "HTTP_PROXY", "HTTPS_PROXY", "ALL_PROXY", "http_proxy", "https_proxy", "all_proxy")
+                                    if os.environ.get(key)]},
               "productionChanged": False, "charts": results}
     atomic_write(state_root / "source-preflight.json", canonical(report) + b"\n")
     return report
