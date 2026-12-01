@@ -1,0 +1,8 @@
+{
+  "schemaVersion": 3,
+  "requestId": "v3-source-preflight-20261201-initial",
+  "purpose": "One bounded credential-free source access diagnostic on the reviewed V3 collector",
+  "maximumHttpRequests": 2,
+  "starts72HourTrial": false,
+  "productionWrites": false
+}

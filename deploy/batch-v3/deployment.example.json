@@ -1,0 +1,7 @@
+{
+  "purpose": "isegye-batch-v3-shadow",
+  "hostId": "REPLACE-WITH-SELECTED-DURABLE-HOST",
+  "durableStorage": false,
+  "supervisor": null,
+  "stateRoot": "/var/lib/isegye-batch-v3"
+}

@@ -1,0 +1,101 @@
+name: Batch V3 - PostgreSQL protocol and isolated publisher validation
+on:
+  pull_request:
+    paths:
+      - scripts/**
+      - catalog/**
+      - schedule/**
+      - albums/**
+      - playground/**
+      - visuals/**
+      - tests/test_batch_v3_*.py
+      - deploy/batch-v3/**
+      - .dockerignore
+      - .github/workflows/batch-v3-validate.yml
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: batch-v3-validation-${{ github.ref }}
+  cancel-in-progress: false
+jobs:
+  protocol:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 12
+    services:
+      postgres:
+        image: postgres:17
+        env:
+          POSTGRES_USER: batch_v3_test
+          POSTGRES_PASSWORD: isolated-ci-only
+          POSTGRES_DB: batch_v3_test
+        ports: [5432:5432]
+        options: >-
+          --health-cmd "pg_isready -U batch_v3_test -d batch_v3_test"
+          --health-interval 5s --health-timeout 3s --health-retries 12
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with: {persist-credentials: false}
+      - name: Install fixed protocol test dependencies
+        run: python -m pip install -r deploy/batch-v3/requirements.txt
+      - name: Validate actual PostgreSQL and isolated filesystem adapters
+        env:
+          TEST_BATCH_V3_DSN: postgresql://batch_v3_test:isolated-ci-only@127.0.0.1:5432/batch_v3_test
+        run: python -m unittest discover -s tests -p 'test_batch_v3_*.py' -v
+      - name: Validate deployment descriptors without starting services
+        env:
+          BATCH_V3_DB_PASSWORD: isolated-validation-only
+          BATCH_V3_DATABASE_URL: postgresql://batch_v3:isolated-validation-only@database/batch_v3
+          BATCH_V3_CODE_REVISION: ${{ github.sha }}
+          BATCH_V3_CONFIG_PATH: /tmp/not-a-live-trial.json
+          BATCH_V3_DEPLOYMENT_PATH: /tmp/not-a-live-deployment.json
+        run: docker compose -f deploy/batch-v3/compose.yml config --quiet
+      - name: State the scope of this verification
+        run: |
+          mkdir -p test-results/batch-v3
+          python - <<'PY'
+          import json, os
+          from pathlib import Path
+          Path('test-results/batch-v3/verification.json').write_text(json.dumps({
+              'kind':'integration_verification','codeRevision':os.environ['GITHUB_SHA'],
+              'database':'PostgreSQL 17','isolatedPublisher':True,
+              'live72HourTrialStarted':False,'productionPublisherQualified':False,
+              'productionWrites':False},indent=2)+'\n')
+          PY
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        if: always()
+        with:
+          name: batch-v3-protocol-verification-${{ github.run_id }}-${{ github.run_attempt }}
+          path: test-results/batch-v3/verification.json
+          if-no-files-found: warn
+          retention-days: 30
+  image:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with: {persist-credentials: false}
+      - name: Build the actual supervised worker image
+        run: docker build --build-arg CODE_REVISION="$GITHUB_SHA" -f deploy/batch-v3/Dockerfile -t batch-v3-worker:verification .
+      - name: Verify non-root browser and collector dependencies without external requests
+        run: |
+          docker run --rm --network none --read-only --tmpfs /tmp:size=512m,mode=1777 \
+            --volume /var/lib/isegye-batch-v3 \
+            --cap-drop ALL --security-opt no-new-privileges:true \
+            --entrypoint python batch-v3-worker:verification -c '
+          import os
+          from pathlib import Path
+          from batch_v3.adapters import validate_browser_path
+          from batch_v3.cli import storage_probe
+          from playwright.sync_api import sync_playwright
+          import psycopg, bs4, PIL, yaml, tinycss2
+          assert os.getuid() == 10001
+          storage_probe(Path(os.environ["BATCH_V3_STATE_ROOT"]))
+          validate_browser_path(os.environ["PLAYWRIGHT_BROWSERS_PATH"])
+          with sync_playwright() as p:
+              browser = p.chromium.launch(headless=True)
+              page = browser.new_page()
+              page.set_content("<h1>isolated V3 image</h1>")
+              assert page.locator("h1").inner_text() == "isolated V3 image"
+              browser.close()
+          print("Non-root image and local browser verified; no live trial started")'

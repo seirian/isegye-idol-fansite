@@ -1,0 +1,47 @@
+# Dedicated isolated trial only. No production paths, ports, or SFTP secrets.
+name: isegye-batch-v3-trial
+services:
+  database:
+    image: postgres:17
+    restart: unless-stopped
+    environment:
+      POSTGRES_DB: batch_v3
+      POSTGRES_USER: batch_v3
+      POSTGRES_PASSWORD: ${BATCH_V3_DB_PASSWORD:?Set a new dedicated database password}
+    volumes:
+      - database:/var/lib/postgresql/data
+    healthcheck:
+      test: [CMD-SHELL, "pg_isready -U batch_v3 -d batch_v3"]
+      interval: 5s
+      timeout: 3s
+      retries: 12
+    # No host port: only the dedicated private Compose network can reach PostgreSQL.
+  worker:
+    build:
+      context: ../..
+      dockerfile: deploy/batch-v3/Dockerfile
+      args:
+        CODE_REVISION: ${BATCH_V3_CODE_REVISION:?Set the exact reviewed Git commit}
+    restart: unless-stopped
+    init: true
+    depends_on:
+      database:
+        condition: service_healthy
+    environment:
+      BATCH_V3_DATABASE_URL: ${BATCH_V3_DATABASE_URL:?Set the dedicated database DSN}
+      ISEGYE_NAVER_CLIENT_ID: ${ISEGYE_NAVER_CLIENT_ID:-}
+      ISEGYE_NAVER_CLIENT_SECRET: ${ISEGYE_NAVER_CLIENT_SECRET:-}
+      ISEGYE_YOUTUBE_API_KEY: ${ISEGYE_YOUTUBE_API_KEY:-}
+    volumes:
+      - state:/var/lib/isegye-batch-v3
+      - ${BATCH_V3_CONFIG_PATH:?Absolute trial config path}:/etc/isegye-batch-v3/trial.json:ro
+      - ${BATCH_V3_DEPLOYMENT_PATH:?Absolute host attestation path}:/etc/isegye-batch-v3/deployment.json:ro
+    security_opt:
+      - no-new-privileges:true
+    cap_drop: [ALL]
+    read_only: true
+    tmpfs:
+      - /tmp:size=512m,mode=1777
+volumes:
+  database:
+  state:

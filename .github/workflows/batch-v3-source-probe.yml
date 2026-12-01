@@ -1,0 +1,36 @@
+name: Batch V3 - one-shot public source preflight
+on:
+  push:
+    branches: [feature/batch-v3-durable-trial]
+    paths: [deploy/batch-v3/source-probe-request.json]
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: batch-v3-single-source-preflight
+  cancel-in-progress: false
+jobs:
+  source-access:
+    if: >-
+      github.repository == 'seirian/isegye-idol-fansite' &&
+      github.ref == 'refs/heads/feature/batch-v3-durable-trial' &&
+      vars.PRODUCTION_PAUSED != 'true' && vars.ISEGYE_ALBUMS_PAUSED != 'true'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 4
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with: {persist-credentials: false}
+      - run: python -m pip install beautifulsoup4==4.14.3
+      - name: Make at most one request per chart; do not register or start a trial
+        env:
+          PYTHONPATH: scripts
+        run: |
+          mkdir -p test-results/batch-v3
+          python -m batch_v3 probe --state-root "$RUNNER_TEMP/batch-v3-source-preflight" > test-results/batch-v3/source-preflight.json
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        if: always()
+        with:
+          name: batch-v3-source-preflight-${{ github.run_id }}-${{ github.run_attempt }}
+          path: test-results/batch-v3/source-preflight.json
+          if-no-files-found: error
+          retention-days: 14

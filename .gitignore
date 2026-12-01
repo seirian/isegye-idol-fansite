@@ -49,3 +49,8 @@ playground-restore.json
 
 # Reviewed question discovery report (not source material).
 /playground-review-inbox.json
+
+# V3 trial runtime state, operator attestations and source evidence are private.
+/batch-v3-state/
+/deploy/batch-v3/trial.json
+/deploy/batch-v3/deployment.json
