@@ -393,32 +393,45 @@ def current_capture_evidence(runs, due, at, getter):
 def production_failure_block(runs, at, getter):
     """Only exact, current-code failure evidence may stop repeated deployment.
 
-Two consecutive matching deterministic failures open the circuit. An unknown
-lock mutation blocks immediately. The normal active/cooldown/budget gates are
-still checked first; no failure is relabeled healthy or user-paused.
+Two consecutive matching deterministic failures open the circuit. A failed
+validation, unknown mutation or missing required failure receipt holds Production
+immediately. The normal active/cooldown/budget gates are still checked first;
+no failure is relabeled healthy, user-paused, or given an invented root cause.
 """
-    from batch_failure_evidence import trusted_failure
+    from batch_failure_evidence import MUTATION_UNKNOWN_REASONS, trusted_failure
     proofs = []
     for candidate in runs[:2]:
-        if candidate.get('status') != 'completed' or candidate.get('conclusion') not in ('failure', 'cancelled'):
+        if (candidate.get('status') != 'completed'
+                or candidate.get('conclusion') not in ('failure', 'cancelled', 'timed_out', 'startup_failure')):
             return None
         report = None
-        for prefix in ('isegye-production-evidence', 'isegye-production-prepare-evidence'):
+        for prefix in ('isegye-production-evidence', 'isegye-production-prepare-evidence',
+                       'isegye-production-monitor-evidence'):
             try:
                 report = read_json_artifact(getter, candidate, prefix, 'batch-failure.json')
                 break
             except EvidenceUnavailable:
                 continue
         if report is None:
-            return None  # Legacy absence does not authorize a fabricated block.
+            return {'state': 'inspection_failed',
+                    'reasonCode': 'production_failure_evidence_missing',
+                    'failureEvidence': [], 'requestOutcome': 'not_attempted',
+                    'failedAttempt': {key: candidate[key] for key in
+                                      ('id', 'run_attempt', 'head_sha', 'conclusion')},
+                    'requiresResolutionEvidence': True}
         proof = trusted_failure(report, candidate, at)
         if proof is None or proof['retryClass'] == 'transient':
             return None
+        if proof['reasonCode'] == 'production_validation_failed':
+            return {'state': 'blocked_permanent', 'failureEvidence': [proof],
+                    'reasonCode': proof['reasonCode'], 'requestOutcome': 'not_attempted',
+                    'requiresResolutionEvidence': True}
         if proof['retryClass'] == 'unknown':
-            mutation_unknown = proof['reasonCode'] == 'production_lock_request_unknown'
+            mutation_unknown = proof['reasonCode'] in MUTATION_UNKNOWN_REASONS
             return {'state': 'request_unknown' if mutation_unknown else 'inspection_failed',
                     'failureEvidence': [proof], 'reasonCode': proof['reasonCode'],
-                    'requestOutcome': 'unconfirmed' if mutation_unknown else 'not_attempted'}
+                    'requestOutcome': 'unconfirmed' if mutation_unknown else 'not_attempted',
+                    'requiresResolutionEvidence': True}
         proofs.append(proof)
     if len(proofs) != 2:
         return None

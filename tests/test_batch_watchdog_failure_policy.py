@@ -18,11 +18,16 @@ IDENTITIES = {'codeIdentity': 'b'*64, 'inputIdentity': 'c'*64}
 
 def proof(candidate, reason='production_directory_conflict'):
     retry, stage = failure.REASONS[reason]
-    return {'schemaVersion': 1, 'kind': 'batch_failure', 'repository': policy.REPO,
+    result = {'schemaVersion': 1, 'kind': 'batch_failure', 'repository': policy.REPO,
         'workflow': 'production.yml', 'stage': stage, 'commit': candidate['head_sha'],
         'runId': candidate['id'], 'runAttempt': candidate['run_attempt'],
         'checkedAt': (policy.started(candidate)+timedelta(minutes=1)).isoformat(),
         'reasonCode': reason, 'retryClass': retry, **IDENTITIES}
+    if reason in failure.GENERIC_REASONS.values() or reason == 'production_validation_failed':
+        result['stageOutcome'] = 'failure'
+    if reason == 'production_validation_failed':
+        result['validationOutcome'] = 'failure'
+    return result
 
 
 class FailureCircuit(unittest.TestCase):
@@ -59,9 +64,51 @@ class FailureCircuit(unittest.TestCase):
             with self.subTest(field=field), self.assertRaises(ValueError):
                 self.evaluate(mutate=lambda doc: doc.update({field: value}))
 
-    def test_missing_failure_report_is_not_invented(self):
+    def test_missing_failure_report_holds_only_for_diagnostic_reconciliation(self):
         with patch.object(policy, 'read_json_artifact', side_effect=policy.EvidenceUnavailable('missing')):
-            self.assertIsNone(policy.production_failure_block(self.candidates(), AT, Mock()))
+            result = policy.production_failure_block(self.candidates(), AT, Mock())
+        self.assertEqual(result['state'], 'inspection_failed')
+        self.assertEqual(result['reasonCode'], 'production_failure_evidence_missing')
+        self.assertEqual(result['failureEvidence'], [])
+        self.assertEqual(result['failedAttempt']['id'], 2)
+        self.assertTrue(result['requiresResolutionEvidence'])
+
+    def test_hard_timeout_without_finalizer_is_held(self):
+        candidates = self.candidates()[:1]; candidates[0]['conclusion'] = 'timed_out'
+        with patch.object(policy, 'read_json_artifact', side_effect=policy.EvidenceUnavailable('missing')):
+            self.assertEqual(policy.production_failure_block(candidates, AT, Mock())['state'], 'inspection_failed')
+
+    def test_validation_failure_holds_first_attempt(self):
+        result = self.evaluate(self.candidates()[:1], reason='production_validation_failed')
+        self.assertEqual(result['state'], 'blocked_permanent')
+        self.assertEqual(len(result['failureEvidence']), 1)
+        self.assertTrue(result['requiresResolutionEvidence'])
+
+    def test_generic_envelope_requires_actual_failed_stage(self):
+        for reason in ('production_validation_failed', 'production_prepare_unclassified', 'production_deploy_unclassified'):
+            with self.subTest(reason=reason), self.assertRaises(ValueError):
+                self.evaluate(reason=reason, mutate=lambda value: value.update(stageOutcome='success'))
+
+    def test_unknown_remote_write_is_not_resolved_by_changed_code(self):
+        for reason in failure.MUTATION_UNKNOWN_REASONS:
+            result = self.evaluate(reason=reason, mutate=lambda value: value.update(codeIdentity='0'*64))
+            self.assertEqual(result['state'], 'request_unknown')
+            self.assertFalse(result['failureEvidence'][0]['currentMaterialMatches'])
+
+    def test_missing_production_evidence_does_not_stop_schedule_recovery(self):
+        get = Mock(return_value={'object': {'sha': 'a'*40}})
+        def runs(filename, *args, **kwargs):
+            return [run(kind='production', minutes=30)] if filename == 'production.yml' else []
+        with patch.dict(policy.os.environ, {}, clear=True), \
+                patch.object(policy, 'workflow_runs', side_effect=runs), \
+                patch.object(policy, 'read_production_evidence', side_effect=policy.EvidenceUnavailable('missing')), \
+                patch.object(policy, 'read_json_artifact', side_effect=policy.EvidenceUnavailable('missing')):
+            production = policy.recover_batch('production', True, get, lambda: AT)
+            schedule = policy.recover_batch('schedule', True, get, lambda: AT)
+        self.assertEqual(production['state'], 'inspection_failed')
+        self.assertEqual(schedule['state'], 'dispatched')
+        writes = [call.args for call in get.call_args_list if len(call.args) > 1]
+        self.assertEqual(writes, [('actions/workflows/schedule-refresh.yml/dispatches', 'POST', {'ref': 'main'})])
 
     def test_unknown_mutation_is_distinct_from_source_inspection(self):
         self.assertEqual(self.evaluate(reason='production_lock_request_unknown')['state'], 'request_unknown')
@@ -85,6 +132,72 @@ class FailureCircuit(unittest.TestCase):
             self.assertNotIn('DO-NOT-COPY', json.dumps(result))
             before = result['codeIdentity']; (root/failure.DEPLOY_CODE[0]).write_text('reviewed fix')
             self.assertNotEqual(failure.identities(result['reasonCode'], root)['codeIdentity'], before)
+
+
+class FailureEnvelope(unittest.TestCase):
+    def setUp(self):
+        self.directory = tempfile.TemporaryDirectory()
+        self.addCleanup(self.directory.cleanup)
+        self.root = Path(self.directory.name)
+        for name in (*failure.VALIDATION_BASE, 'scripts/monthly_history.py', 'tests/test_monthly_history_weekly.py'):
+            path = self.root/name; path.parent.mkdir(parents=True, exist_ok=True); path.write_text(name)
+        self.env = {'GITHUB_REPOSITORY': policy.REPO, 'GITHUB_REF': 'refs/heads/main',
+                    'GITHUB_SHA': 'a'*40, 'GITHUB_RUN_ID': '42', 'GITHUB_RUN_ATTEMPT': '2',
+                    'BATCH_STAGE_OUTCOME': 'failure'}
+
+    def test_no_source_report_still_records_failed_or_cancelled_stage(self):
+        for stage, reason in failure.GENERIC_REASONS.items():
+            for outcome in ('failure', 'cancelled'):
+                with self.subTest(stage=stage, outcome=outcome):
+                    result = failure.build(self.root, stage, {**self.env, 'BATCH_STAGE_OUTCOME': outcome}, AT)
+                    self.assertEqual(result['reasonCode'], reason)
+                    self.assertEqual(result['stageOutcome'], outcome)
+                    self.assertEqual(result['classification'], 'unclassified')
+                    self.assertEqual(result['retryClass'], 'unknown')
+
+    def test_success_without_failure_does_not_invent_a_failure(self):
+        self.assertIsNone(failure.build(self.root, 'prepare', {**self.env, 'BATCH_STAGE_OUTCOME': 'success'}, AT))
+
+    def test_validation_outcome_has_priority_and_relevant_material_identity(self):
+        env = {**self.env, 'BATCH_VALIDATION_OUTCOME': 'failure'}
+        result = failure.build(self.root, 'prepare', env, AT)
+        self.assertEqual(result['reasonCode'], 'production_validation_failed')
+        self.assertEqual(result['validationOutcome'], 'failure')
+        before = result['codeIdentity']
+        catalog = self.root/'catalog/video-catalog.json'; catalog.parent.mkdir(); catalog.write_text('unrelated content')
+        self.assertEqual(failure.build(self.root, 'prepare', env, AT)['codeIdentity'], before)
+        source = self.root/'src/lib.js'; source.parent.mkdir(); source.write_text('fixed runtime validation')
+        source_identity = failure.build(self.root, 'prepare', env, AT)['codeIdentity']
+        self.assertNotEqual(source_identity, before)
+        source.write_text('second reviewed runtime correction')
+        self.assertNotEqual(failure.build(self.root, 'prepare', env, AT)['codeIdentity'], source_identity)
+        (self.root/'tests/test_monthly_history_weekly.py').write_text('fixed fixture clock')
+        self.assertNotEqual(failure.build(self.root, 'prepare', env, AT)['codeIdentity'], before)
+
+    def test_generated_vendor_and_cache_do_not_change_identity(self):
+        before = failure.identities('production_validation_failed', self.root)
+        for name in ('auth/vendor/library/source.php', 'scripts/__pycache__/generated.py', 'visuals/dist/generated.js'):
+            path = self.root/name; path.parent.mkdir(parents=True, exist_ok=True); path.write_text('generated')
+        self.assertEqual(failure.identities('production_validation_failed', self.root), before)
+
+    def test_corrupt_source_preserves_known_failed_stage_without_raw_error(self):
+        (self.root/'auth-deployment.json').write_text('SECRET-MALFORMED-DOCUMENT')
+        result = failure.build(self.root, 'deploy', self.env, AT)
+        self.assertEqual(result['classification'], 'source_invalid')
+        self.assertEqual(result['stageOutcome'], 'failure')
+        self.assertNotIn('SECRET', json.dumps(result))
+
+    def test_production_finalizers_pass_real_step_outcomes(self):
+        import yaml
+        workflow = yaml.safe_load((Path(__file__).resolve().parents[1]/'.github/workflows/production.yml').read_text())
+        for stage in failure.GENERIC_REASONS:
+            steps = workflow['jobs'][stage]['steps']
+            finalizer = next(s for s in steps if 'batch_failure_evidence.py' in s.get('run', ''))
+            self.assertEqual(finalizer['if'], 'always()')
+            self.assertEqual(finalizer['env']['BATCH_STAGE_OUTCOME'], '${{ job.status }}')
+            if stage == 'prepare':
+                self.assertEqual(finalizer['env']['BATCH_VALIDATION_OUTCOME'], '${{ steps.validation.outcome }}')
+                self.assertTrue(any(s.get('id') == 'validation' and 'unittest discover' in s.get('run', '') for s in steps))
 
 
 class ReportingRetry(unittest.TestCase):

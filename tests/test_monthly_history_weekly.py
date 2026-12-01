@@ -4,9 +4,18 @@ from datetime import datetime, timedelta, timezone
 import json
 import unittest
 from unittest.mock import patch
-from test_monthly_history import h, p, d, inputs, music_row, remote, NOW, OLD
+from test_monthly_history import h, p, d, inputs, music_row, remote, OLD
+
+# This migration requires a weekly cutoff newer than the legacy monthly one.
+# Using the wall clock reverses that ordering at some month boundaries.
+NOW = '2026-11-15T00:05:00+09:00'
 
 class WeeklyHistory(unittest.TestCase):
+    def setUp(self):
+        self.enterContext(patch('test_monthly_history.NOW', NOW))
+        clock = self.enterContext(patch.object(p, 'datetime', wraps=datetime))
+        clock.now.return_value = datetime.fromisoformat(NOW)
+
     def test_adapter_preserves_approved_source_and_requires_exact_anchors(self):
         import history_cadence as adapter
         from pathlib import Path
@@ -70,6 +79,20 @@ class WeeklyHistory(unittest.TestCase):
         with patch.dict(h.os.environ, {'ISEGYE_HISTORY_CADENCE': 'bad'}), patch.object(h.schedule, 'collect') as network:
             with self.assertRaises(ValueError): h.inputs()
             network.assert_not_called()
+
+    def test_december_first_older_weekly_coverage_is_still_rejected(self):
+        # Production's monotonicity guard is correct: fix the migration fixture,
+        # never weaken the guard to make a backwards Dec 1 migration pass.
+        with patch('test_monthly_history.NOW', '2026-12-01T00:05:00+09:00'):
+            old = h.combine_inputs(inputs())
+            fresh = inputs(); fresh['cadence'] = 'weekly'
+            weekly = h.combine_inputs(fresh)
+        self.assertEqual(old['through'], '2026-11-30')
+        self.assertEqual(weekly['through'], '2026-11-28')
+        before = copy.deepcopy(old)
+        with self.assertRaisesRegex(ValueError, 'history snapshot regression'):
+            h.merge(old, weekly)
+        self.assertEqual(old, before)
 
     def test_weekly_publish_requires_compatible_ui_then_preserves_backup(self):
         r = remote(); p.publish(r, inputs()); previous = r.read(p.path('current.json'))
