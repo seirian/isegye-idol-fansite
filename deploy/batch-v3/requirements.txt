@@ -1,0 +1,6 @@
+psycopg[binary]==3.3.9
+beautifulsoup4==4.14.3
+pillow==11.3.0
+playwright==1.56.0
+PyYAML==6.0.3
+tinycss2==1.4.0

@@ -1,0 +1,10 @@
+{
+  "schemaVersion": 3,
+  "requestId": "v3-source-preflight-20261201-resolver-fallback",
+  "purpose": "Bounded validation of the reviewed DNS-address fallback change after the minimum15-minute cooldown",
+  "requestedAt": "2026-12-01T13:40:02Z",
+  "previousRunId": 46655921158,
+  "maximumHttpRequests": 2,
+  "starts72HourTrial": false,
+  "productionWrites": false
+}

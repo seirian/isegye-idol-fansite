@@ -1,0 +1,15 @@
+.git
+**/.env
+**/.env.*
+**/*.pem
+**/*.key
+**/__pycache__
+auth/vendor
+.auth-private
+.auth-runtime
+batch-v3-state
+test-results
+node_modules
+dist
+deploy/batch-v3/trial.json
+deploy/batch-v3/deployment.json
