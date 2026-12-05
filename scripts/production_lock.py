@@ -157,7 +157,7 @@ def busy_diagnostic(remote, path):
                 not re.fullmatch(r'[0-9a-f]{40}', owner.get('commit') or '') or
                 owner.get('ref') != 'refs/heads/main' or
                 not re.fullmatch(re.escape(REPO) +
-                    r'/\\.github/workflows/[A-Za-z0-9_.-]+\\.ya?ml@refs/heads/main',
+                    r'/\.github/workflows/[A-Za-z0-9_.-]+\.ya?ml@refs/heads/main',
                     owner.get('workflowRef') or '')):
             result['diagnostic'] = 'owner_identity_invalid'
             return result
