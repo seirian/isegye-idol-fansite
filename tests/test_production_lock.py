@@ -298,6 +298,69 @@ class ActiveWriterInspectionTests(unittest.TestCase):
         with self.assertRaisesRegex(d.Stop, 'truncated'):
             recover.active_writers(self.make_api(truncated=True), 456, 'a' * 40)
 
+    def test_transient_truncation_restarts_complete_sweep_once(self):
+        api = self.make_api()
+        original = api.get
+        queries = []
+        def get(endpoint):
+            result = original(endpoint)
+            if endpoint.startswith('actions/runs?'):
+                queries.append(endpoint)
+                if len(queries) == 2:
+                    return {'total_count': 1, 'workflow_runs': []}
+            return result
+        api.get = get
+        result = recover.active_writers(api, 456, 'a' * 40)
+        self.assertTrue(result['complete'])
+        self.assertTrue(result['listingRetryUsed'])
+        self.assertIn('queued page 1, expected 1, observed 0', result['listingRetryReason'])
+        self.assertEqual(queries[0], queries[2])
+        self.assertEqual(len(queries), 7)
+        self.assertEqual(result['waitingWriters'][0]['runId'], 789)
+
+    def test_retry_is_shared_across_both_inspections(self):
+        api = self.make_api()
+        api.active_listing_retry_used = True
+        api.active_listing_retry_reason = 'prior mismatch'
+        original = api.get
+        queries = []
+        def get(endpoint):
+            if endpoint.startswith('actions/runs?'):
+                queries.append(endpoint)
+                return {'total_count': 1, 'workflow_runs': []}
+            return original(endpoint)
+        api.get = get
+        with self.assertRaisesRegex(d.Stop, 'truncated'):
+            recover.active_writers(api, 456, 'a' * 40)
+        self.assertEqual(len(queries), 1)
+
+    def test_missing_self_even_with_matching_counts_is_blocked(self):
+        api = self.make_api()
+        original = api.get
+        def get(endpoint):
+            result = original(endpoint)
+            if endpoint.startswith('actions/runs?status=in_progress'):
+                return {'total_count': 1, 'workflow_runs': result['workflow_runs'][1:]}
+            return result
+        api.get = get
+        with self.assertRaisesRegex(d.Stop, 'Current recovery run absent'):
+            recover.active_writers(api, 456, 'a' * 40)
+        self.assertTrue(api.active_listing_retry_used)
+
+    def test_invalid_provenance_not_retried(self):
+        api = self.make_api()
+        original = api.get
+        def get(endpoint):
+            result = original(endpoint)
+            if endpoint.startswith('actions/runs?status=in_progress'):
+                result = dict(result, workflow_runs=[dict(result['workflow_runs'][0],
+                    repository={'full_name': 'other/repo'}), result['workflow_runs'][1]])
+            return result
+        api.get = get
+        with self.assertRaisesRegex(d.Stop, 'provenance invalid'):
+            recover.active_writers(api, 456, 'a' * 40)
+        self.assertFalse(getattr(api, 'active_listing_retry_used', False))
+
     def test_current_main_change_is_not_ignored(self):
         with self.assertRaisesRegex(d.Stop, 'Main changed'):
             recover.active_writers(self.make_api(), 456, 'b' * 40)
