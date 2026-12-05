@@ -12,6 +12,7 @@ import json
 import os
 import re
 import signal
+import stat
 import sys
 import threading
 
@@ -133,6 +134,48 @@ def assert_no_recovery(remote):
               'Production lock recovery in progress; writer stopped')
 
 
+def busy_diagnostic(remote, path):
+    """Bounded, read-only observation; never authorization to reclaim a lock."""
+    result = {'state': 'busy', 'ownerConfirmed': False,
+              'diagnostic': 'unavailable', 'authorizesRecovery': False}
+    try:
+        if path not in (LOCK, RECOVERY_LOCK):
+            return result
+        remote.directory(path)
+        info = remote.info(path + '/' + OWNER_NAME)
+        if info is None:
+            result['diagnostic'] = 'owner_missing'
+            return result
+        if (not stat.S_ISREG(info.st_mode) or info.st_uid != d.UID or
+                stat.S_IMODE(info.st_mode) != 0o600 or not 0 < info.st_size <= 4096):
+            result['diagnostic'] = 'owner_metadata_invalid'
+            return result
+        raw = remote.read(path + '/' + OWNER_NAME)
+        owner = decode_owner(raw)
+        if (type(owner.get('runId')) is not int or owner['runId'] <= 0 or
+                type(owner.get('runAttempt')) is not int or owner['runAttempt'] <= 0 or
+                not re.fullmatch(r'[0-9a-f]{40}', owner.get('commit') or '') or
+                owner.get('ref') != 'refs/heads/main' or
+                not re.fullmatch(re.escape(REPO) +
+                    r'/\\.github/workflows/[A-Za-z0-9_.-]+\\.ya?ml@refs/heads/main',
+                    owner.get('workflowRef') or '')):
+            result['diagnostic'] = 'owner_identity_invalid'
+            return result
+        if remote.read(path + '/' + OWNER_NAME) != raw:
+            result['diagnostic'] = 'owner_changed'
+            return result
+        # Emit only fixed-format metadata, never the nonce or arbitrary raw content.
+        result.update(diagnostic='owner_observed',
+                      observedOwnerRunId=owner['runId'],
+                      observedOwnerAttempt=owner['runAttempt'],
+                      observedOwnerCommit=owner['commit'],
+                      observedOwnerSha256=d.digest(raw))
+    except Exception:
+        # Diagnosis failure cannot change the original busy failure or permit writes.
+        result['diagnostic'] = 'inspection_failed'
+    return result
+
+
 def acquire(remote, *, purpose, report=None, commit=None, recovery=False):
     path = RECOVERY_LOCK if recovery else LOCK
     handle = HeldLock(path, owner_identity(purpose, commit), b'', report)
@@ -142,7 +185,7 @@ def acquire(remote, *, purpose, report=None, commit=None, recovery=False):
         assert_no_recovery(remote)
     if remote.info(path) is not None:
         if report is not None:
-            report['productionLock'] = {'state': 'busy', 'ownerConfirmed': False}
+            report['productionLock'] = busy_diagnostic(remote, path)
         raise d.Stop('Production lock busy; existing owner preserved')
     handle.install_handlers()
     try:
