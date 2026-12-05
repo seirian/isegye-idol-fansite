@@ -343,12 +343,64 @@ def evidence(remote, api, expected_main, self_run_id, *, legacy_run_id=None,
             'remoteWrites': False, 'accountStoreAccessed': False}
 
 
+# Only normal batch feed content may change while an incident is being reviewed.
+# Router, release, auth runtime, monitor pointer, owner, and protected paths
+# remain exact-match requirements. Drift never authorizes a write.
+REFRESHABLE_FEED_HASHES = frozenset({
+    '.albums-feed/current.json', '.schedule-feed/current.json',
+    '.music-feed/current.json', '.history-feed/current.json',
+    '.playground-bank/current.json',
+})
+
+
+def refreshable_feed_drift(reviewed, current):
+    """Return changed feed names only for an otherwise identical attributed lock."""
+    if not isinstance(reviewed, dict) or not isinstance(current, dict):
+        return []
+    if reviewed.get('lock', {}).get('state') != 'attributed':
+        return []
+    if ({k: v for k, v in reviewed.items() if k != 'hashes'} !=
+            {k: v for k, v in current.items() if k != 'hashes'}):
+        return []
+    old, new = reviewed.get('hashes'), current.get('hashes')
+    if not isinstance(old, dict) or not isinstance(new, dict) or old.keys() != new.keys():
+        return []
+    changed = sorted(k for k in old if old[k] != new[k])
+    if not changed or not set(changed) <= REFRESHABLE_FEED_HASHES:
+        return []
+    if not all(isinstance(value, str) and re.fullmatch(r'[0-9a-f]{64}', value)
+               for key in changed for value in (old[key], new[key])):
+        return []
+    return changed
+
+
 def apply_recovery(remote, api, args, audit, self_run_id, report):
     d.require(audit.get('status') == 'recovery_candidate' and
               re.fullmatch(r'[0-9a-f]{64}', args.audit_sha256 or '') is not None and
               audit.get('diagnosticSha256') == args.audit_sha256 and
               d.digest(locks.encoded(audit.get('evidence'))) == args.audit_sha256,
               'Explicit audit digest does not match the reviewed diagnostic')
+    # A previous successful audit may become stale during routine publication.
+    # Check before acquiring even the recovery guard. A complete replacement
+    # audit is read-only and must be separately reviewed; never apply it here.
+    reviewed = audit['evidence']
+    preflight = snapshot(remote)
+    if preflight != reviewed.get('remote'):
+        changed = refreshable_feed_drift(reviewed.get('remote'), preflight)
+        d.require(bool(changed) and reviewed.get('ownerConfirmed') is True and
+                  reviewed.get('legacyRecoveryExplicit') is False and not args.allow_legacy_empty,
+                  'Production lock or protected state changed since the reviewed audit')
+        fresh = evidence(remote, api, args.expected_main, self_run_id)
+        d.require(fresh['status'] == 'recovery_candidate' and
+                  fresh['evidence']['ownerConfirmed'] is True and
+                  fresh['evidence']['incidentRun'] == reviewed.get('incidentRun') and
+                  fresh['evidence']['remote'] == preflight,
+                  'Production state changed during read-only audit refresh')
+        report.update(fresh, reason='feed_changed_fresh_audit_requires_review',
+                      previousAuditSha256=args.audit_sha256, changedFeedHashes=changed,
+                      guardAcquisitionAttempted=False, lockRetired=False,
+                      requiresReview=True)
+        return
     report.update(remoteWrites=True, guardAcquisitionAttempted=True, lockRetired=False)
     guard = locks.acquire(remote, purpose='lock_recovery', report=report,
                           commit=args.expected_main, recovery=True)
