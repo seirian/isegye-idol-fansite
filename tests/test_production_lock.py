@@ -57,6 +57,50 @@ class ProductionLockTests(unittest.TestCase):
         self.assertIsNotNone(self.remote.info(locks.LOCK))
         self.assertEqual(self.remote.s.listdir_attr(locks.LOCK), [])
 
+    def test_busy_reports_observed_owner_without_authorizing_recovery(self):
+        env = {'GITHUB_ACTIONS': 'true', 'GITHUB_REPOSITORY': locks.REPO,
+               'GITHUB_REF': 'refs/heads/main', 'GITHUB_RUN_ID': '123456',
+               'GITHUB_RUN_ATTEMPT': '2', 'GITHUB_SHA': 'a' * 40,
+               'GITHUB_WORKFLOW_REF': locks.REPO + '/.github/workflows/production.yml@refs/heads/main'}
+        with patch.dict(os.environ, env):
+            held = self.acquire()
+            try:
+                before = copy.deepcopy((self.remote.files, self.remote.dirs, self.remote.writes))
+                with self.assertRaisesRegex(d.Stop, 'Production lock busy'):
+                    self.acquire()
+                self.assertEqual(before, (self.remote.files, self.remote.dirs, self.remote.writes))
+                result = self.report['productionLock']
+                self.assertEqual(result['diagnostic'], 'owner_observed')
+                self.assertEqual((result['observedOwnerRunId'], result['observedOwnerAttempt']), (123456, 2))
+                self.assertEqual(result['observedOwnerSha256'], d.digest(held.raw))
+                self.assertFalse(result['ownerConfirmed'])
+                self.assertFalse(result['authorizesRecovery'])
+                self.assertNotIn(held.owner['nonce'], json.dumps(result))
+            finally:
+                locks.release(self.remote, held)
+
+    def test_busy_missing_invalid_and_unreadable_owner_fail_closed(self):
+        self.remote.mkdir(locks.LOCK)
+        owner = locks.LOCK + '/owner.json'
+        for raw, expected in [(None, 'owner_missing'), (b'not-json', 'inspection_failed'),
+                              (b'x' * 4097, 'owner_metadata_invalid')]:
+            if raw is None:
+                self.remote.files.pop(owner, None)
+            else:
+                self.remote.files[owner] = raw
+            before = copy.deepcopy((self.remote.files, self.remote.dirs, self.remote.writes))
+            with self.subTest(expected=expected), self.assertRaisesRegex(d.Stop, 'Production lock busy'):
+                self.acquire()
+            self.assertEqual(self.report['productionLock']['diagnostic'], expected)
+            self.assertFalse(self.report['productionLock']['authorizesRecovery'])
+            self.assertEqual(before, (self.remote.files, self.remote.dirs, self.remote.writes))
+        with patch.object(self.remote, 'read', side_effect=TimeoutError):
+            self.remote.files[owner] = b'{}'
+            with self.assertRaisesRegex(d.Stop, 'Production lock busy'):
+                self.acquire()
+        self.assertEqual(self.report['productionLock']['diagnostic'], 'inspection_failed')
+        self.assertFalse(self.report['productionLock']['ownerConfirmed'])
+
     def test_lost_mkdir_reply_is_unknown_and_preserved(self):
         create = self.remote.mkdir
         def ambiguous(path, mode=0o755):

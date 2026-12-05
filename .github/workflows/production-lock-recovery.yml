@@ -60,8 +60,8 @@ jobs:
           REVIEWED_AUDIT_SHA256: ${{ steps.request.outputs.audit-sha256 }}
         run: |
           args=("$RECOVERY_MODE" --expected-main "$GITHUB_SHA" --output production-lock-audit.json)
-          # This explicitly associated incident does not prove legacy lock ownership.
-          args+=(--allow-legacy-empty --legacy-owner-run-id 45938564802 --legacy-owner-attempt 1)
+          # Do not reuse a historical incident association for a new anonymous lock.
+          # Legacy-empty recovery requires a separate, current, explicitly reviewed incident binding.
           if [ "$RECOVERY_MODE" = apply ]; then
             args+=(--audit-file reviewed-lock-audit.json --audit-sha256 "$REVIEWED_AUDIT_SHA256")
           fi
