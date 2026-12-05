@@ -117,6 +117,57 @@ def jobs_for(api, run):
     return jobs
 
 
+class ActiveListingChanged(d.Stop):
+    """A non-atomic status listing changed or was incomplete; never absence proof."""
+
+
+def list_active_runs(api):
+    seen = {}
+    for status in ACTIVE:
+        expected = None
+        count = 0
+        for page in range(1, MAX_PAGES + 1):
+            listing = api.get(f'actions/runs?status={status}&per_page=100&page={page}')
+            total, rows = listing.get('total_count'), listing.get('workflow_runs')
+            d.require(type(total) is int and 0 <= total <= MAX_PAGES * 100 and
+                      isinstance(rows, list) and len(rows) <= 100,
+                      'Incomplete active workflow listing')
+            if expected is None:
+                expected = total
+            if total != expected:
+                raise ActiveListingChanged(f'Active workflow history changed during pagination: {status} page {page}, expected {expected}, reported {total}')
+            for run in rows:
+                run_identity(run)
+                if run.get('status') != status or run['id'] in seen:
+                    raise ActiveListingChanged(f'Active workflow state changed during inspection: {status} page {page}')
+                seen[run['id']] = run
+                count += 1
+            if len(rows) < 100:
+                if count != total:
+                    raise ActiveListingChanged(f'Active workflow listing truncated: {status} page {page}, expected {total}, observed {count}')
+                break
+        else:
+            raise d.Stop('Active workflow history exceeds inspection budget')
+    return seen
+
+
+def stable_active_listing(api, own):
+    # One fresh full sweep per audit/apply, shared across both required inspections.
+    # Do not reuse partial rows or retry identity, budget, or transport failures.
+    while True:
+        try:
+            seen = list_active_runs(api)
+            observed = seen.get(own['id'])
+            if observed is None or run_identity(observed) != run_identity(own):
+                raise ActiveListingChanged('Current recovery run absent or changed in active listing')
+            return seen
+        except ActiveListingChanged as exc:
+            if getattr(api, 'active_listing_retry_used', False):
+                raise
+            api.active_listing_retry_used = True
+            api.active_listing_retry_reason = str(exc)
+
+
 def active_writers(api, self_run_id, expected_main):
     """Inspect current attempts, including reruns of arbitrarily old runs."""
     d.require(api.get('git/ref/heads/main').get('object', {}).get('sha') == expected_main,
@@ -134,30 +185,7 @@ def active_writers(api, self_run_id, expected_main):
     d.require(any(job.get('name') == (self_job.get('name') or 'recover') and
                   job.get('status') == 'in_progress' for job in own_jobs),
               'Current recovery job is not executing in the writer queue')
-    seen = {}
-    for status in ACTIVE:
-        expected = None
-        count = 0
-        for page in range(1, MAX_PAGES + 1):
-            listing = api.get(f'actions/runs?status={status}&per_page=100&page={page}')
-            total, rows = listing.get('total_count'), listing.get('workflow_runs')
-            d.require(type(total) is int and 0 <= total <= MAX_PAGES * 100 and
-                      isinstance(rows, list) and len(rows) <= 100,
-                      'Incomplete active workflow listing')
-            if expected is None:
-                expected = total
-            d.require(total == expected, 'Active workflow history changed during pagination')
-            for run in rows:
-                summary = run_identity(run)
-                d.require(run.get('status') == status and run['id'] not in seen,
-                          'Active workflow state changed during inspection')
-                seen[run['id']] = run
-                count += 1
-            if len(rows) < 100:
-                d.require(count == total, 'Active workflow listing truncated')
-                break
-        else:
-            raise d.Stop('Active workflow history exceeds inspection budget')
+    seen = stable_active_listing(api, own)
     waiting = []
     for run_id, run in seen.items():
         if run_id == self_run_id:
@@ -196,7 +224,9 @@ def active_writers(api, self_run_id, expected_main):
                       'A production writer is still executing')
             waiting.append({'runId': run_id, 'jobId': job.get('id'), 'state': 'queued_common_group'})
     return {'complete': True, 'executingWriters': 0, 'waitingWriters': waiting,
-            'checkedAt': locks.now()}
+            'checkedAt': locks.now(),
+            'listingRetryUsed': getattr(api, 'active_listing_retry_used', False),
+            'listingRetryReason': getattr(api, 'active_listing_retry_reason', None)}
 
 
 def terminal_run(api, run_id, attempt, expected_owner=None):
@@ -434,6 +464,8 @@ def main():
     except Exception as exc:
         report.update(status='failed', errorType=type(exc).__name__, apiCalls=api.calls)
         if isinstance(exc, d.Stop): report['reason'] = str(exc)
+        if getattr(api, 'active_listing_retry_used', False):
+            report['listingRetryReason'] = api.active_listing_retry_reason
     finally:
         password = None
         run_text, attempt_text = os.getenv('GITHUB_RUN_ID', ''), os.getenv('GITHUB_RUN_ATTEMPT', '')
