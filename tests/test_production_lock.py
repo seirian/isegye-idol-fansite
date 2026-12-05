@@ -233,6 +233,71 @@ class LockRecoveryTests(unittest.TestCase):
             recover.apply_recovery(self.remote, self.api, self.args, audit, 456, {})
         self.assertEqual(before, self.remote.writes)
 
+    def attributed_audit_for_drift(self):
+        self.args.allow_legacy_empty = False
+        state = {'lock': {'state': 'attributed', 'owner': {'runId': 123, 'runAttempt': 1}},
+                 'release': 'r1', 'runtime': 'g1',
+                 'hashes': {'router': 'a' * 64, '.schedule-feed/current.json': 'b' * 64,
+                            '.batch-monitoring/active.json': 'c' * 64},
+                 'protected': {'mir': 'd' * 64}, 'accountStoreAccessed': False}
+        with patch.object(recover, 'snapshot', return_value=state), \
+             patch.object(recover, 'active_writers', return_value=self.inspect), \
+             patch.object(recover, 'terminal_run', return_value=self.incident):
+            audit = recover.evidence(self.remote, self.api, 'a' * 40, 456)
+        self.args.audit_sha256 = audit['diagnosticSha256']
+        return state, audit
+
+    def test_feed_drift_refreshes_readonly_audit_without_acquiring_guard(self):
+        state, audit = self.attributed_audit_for_drift()
+        current = copy.deepcopy(state)
+        current['hashes']['.schedule-feed/current.json'] = 'e' * 64
+        before = copy.deepcopy((self.remote.files, self.remote.dirs, self.remote.writes))
+        report = {'mode': 'apply'}
+        with patch.object(recover, 'snapshot', return_value=current), \
+             patch.object(recover, 'active_writers', return_value=self.inspect) as inspections, \
+             patch.object(recover, 'terminal_run', return_value=self.incident), \
+             patch.object(locks, 'acquire') as acquire:
+            recover.apply_recovery(self.remote, self.api, self.args, audit, 456, report)
+        acquire.assert_not_called()
+        self.assertEqual(inspections.call_count, 2)
+        self.assertEqual(report['mode'], 'audit')
+        self.assertEqual(report['status'], 'recovery_candidate')
+        self.assertTrue(report['requiresReview'])
+        self.assertFalse(report['remoteWrites'])
+        self.assertFalse(report['lockRetired'])
+        self.assertEqual(report['changedFeedHashes'], ['.schedule-feed/current.json'])
+        self.assertEqual(report['previousAuditSha256'], audit['diagnosticSha256'])
+        self.assertNotEqual(report['diagnosticSha256'], audit['diagnosticSha256'])
+        self.assertEqual(before, (self.remote.files, self.remote.dirs, self.remote.writes))
+
+    def test_protected_owner_monitor_or_missing_feed_drift_never_refreshes_or_writes(self):
+        state, audit = self.attributed_audit_for_drift()
+        for field, key, value in [('protected', 'mir', 'e' * 64),
+                                  ('hashes', 'router', 'e' * 64),
+                                  ('hashes', '.batch-monitoring/active.json', 'e' * 64),
+                                  ('hashes', '.schedule-feed/current.json', None),
+                                  ('lock', 'owner', {'runId': 999, 'runAttempt': 1})]:
+            current = copy.deepcopy(state)
+            current['hashes']['.schedule-feed/current.json'] = 'f' * 64
+            current[field][key] = value
+            with self.subTest(field=field, key=key), \
+                 patch.object(recover, 'snapshot', return_value=current), \
+                 patch.object(recover, 'evidence') as evidence, \
+                 patch.object(locks, 'acquire') as acquire, self.assertRaises(d.Stop):
+                recover.apply_recovery(self.remote, self.api, self.args, audit, 456, {})
+            evidence.assert_not_called()
+            acquire.assert_not_called()
+
+    def test_feed_drift_with_incomplete_writer_inspection_never_acquires_guard(self):
+        state, audit = self.attributed_audit_for_drift()
+        current = copy.deepcopy(state)
+        current['hashes']['.schedule-feed/current.json'] = 'e' * 64
+        with patch.object(recover, 'snapshot', return_value=current), \
+             patch.object(recover, 'active_writers', side_effect=d.Stop('writer active')), \
+             patch.object(locks, 'acquire') as acquire, self.assertRaises(d.Stop):
+            recover.apply_recovery(self.remote, self.api, self.args, audit, 456, {})
+        acquire.assert_not_called()
+
     def test_foreign_file_is_not_legacy_empty_lock(self):
         self.remote.new(locks.LOCK + '/foreign', b'keep')
         with self.assertRaises(d.Stop): recover.lock_state(self.remote)
