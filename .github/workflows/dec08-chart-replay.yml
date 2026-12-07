@@ -1,0 +1,26 @@
+name: Dec 8 - original chart evidence replay
+on:
+  push:
+    branches: [ops/batch-cutover-20261208]
+    paths: [.github/workflows/dec08-chart-replay.yml]
+permissions:
+  contents: read
+  actions: read
+jobs:
+  replay:
+    if: github.repository == 'seirian/isegye-idol-fansite'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with: {persist-credentials: false}
+      - run: python -m unittest discover -s tests -p 'test_dec08*.py' -v
+      - run: python scripts/dec08_chart_evidence.py
+        env:
+          GH_TOKEN: ${{ github.token }}
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: dec08-chart-replay-${{ github.run_id }}-${{ github.run_attempt }}
+          path: dec08-chart-replay.json
+          if-no-files-found: error
+          retention-days: 90
