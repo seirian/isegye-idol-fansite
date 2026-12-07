@@ -43,7 +43,7 @@
     "scripts/refresh_reviewed_cafe.py": "f56247089a764667aac030b8f2bfbab02139fab0666dee45c551adf14f84bf67",
     "scripts/schedule_health.py": "919495f7fc872f05daa701f4f9b6da30a41174d2b9b12148c5631155136bb35a",
     "scripts/schedule_feed.py": "caa745ed55c24302787fa7ed89934fa6e88ae39204d74884a22d12e8e8be4a58",
-    "scripts/publish_schedule_feed.py": "81066dee78c6ae56fcc701aa679993d864144f86d4cec3e2cd3d66500fe447ca",
+    "scripts/publish_schedule_feed.py": "8756f4007e9c91d7c58004eb9414621d0a0832fa8190572087451b4fe1566cdd",
     "scripts/gallery_cache.py": "411894a0c81275a69d01806d2bd7633491280794a9d04be9c2f2002f612f255b",
     "home-review/gallery-cache.json": "dd09da4e45dae7d2ad50b9b73a013acc15736739f5bb74ce3ce8b8ab1846000a",
     "home-review/gallery-cache/christmas.webp": "b8b7ad64c95da60b5007c6ee38e3cc14bb90a77c3047c05cfb41478e00782738",
@@ -153,6 +153,10 @@
     {
       "requestedAt": "2026-11-24",
       "scope": "User-authorized collection reliability improvement: update only exact schedule feed, health and publisher source hashes for one bounded transient retry across the Parable collection and safe per-source failure diagnostics. Preserve previous data and last-success timestamps on failure, source authorization, partial-health failure, byte-level publication/readback verification, production pauses and shared locks."
+    },
+    {
+      "requestedAt": "2026-12-07",
+      "scope": "Batch reliability follow-up: rebind only the exact reviewed schedule publisher SHA-256 for one bounded pre-authentication SSH banner retry with failed transport/socket cleanup. Existing host-key verification, authentication, source policy, publication/readback, shared locks and all other reviewed source hashes remain unchanged. PR CI and review required before merge."
     }
   ]
 }
