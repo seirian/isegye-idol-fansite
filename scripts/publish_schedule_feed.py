@@ -6,7 +6,7 @@ Existing Google access gate serves this feed only to authorized visitors.
 """
 from pathlib import Path
 from datetime import datetime, timezone
-import base64,hashlib,json,os,socket,sys,traceback
+import base64,hashlib,json,os,socket,sys,time,traceback
 import inour_sftp as d
 import schedule_feed as feed
 import auth_routing
@@ -116,6 +116,34 @@ def publish(remote,collect=feed.collect,progress=None):
                 'protectedFilesUnchanged':True,'accountStoreReadOrWritten':False}
     finally:remote.remove_own(path('.lock'),lock)
 
+def start_schedule_transport(paramiko, resources):
+    """Retry only the observed pre-authentication SSH banner failure, once.
+
+    No credentials, remote reads or writes have occurred at this boundary.
+    Host-key verification and authentication remain outside the retry loop.
+    """
+    for attempt in range(2):
+        opened=[]
+        try:
+            sock=socket.create_connection((d.HOST,d.PORT),timeout=15);opened.append(sock)
+            transport=paramiko.Transport(sock);opened.append(transport)
+            transport.banner_timeout=15;transport.auth_timeout=20
+            transport.get_security_options().key_types=('ssh-ed25519',)
+            transport.start_client(timeout=15)
+        except BaseException as err:
+            for resource in reversed(opened):
+                try:resource.close()
+                except Exception:pass
+            if (attempt==0 and isinstance(err,paramiko.SSHException)
+                    and str(err).startswith('Error reading SSH protocol banner')):
+                print('Pre-authentication SSH banner failed; retrying once',file=sys.stderr)
+                time.sleep(2)
+                continue
+            raise
+        resources.extend(opened)
+        return transport
+
+
 def main():
     result={'status':'failed'};resources=[];password=os.environ.pop('ISEGYE_SFTP_PASSWORD','')
     progress={'stage':'preflight'}
@@ -131,9 +159,7 @@ def main():
             packet=cafe_runtime.validate_packet(json.loads(Path(review_path).read_text()),feed.stamp())
         progress['stage']='sftp_connection'
         import paramiko
-        sock=socket.create_connection((d.HOST,d.PORT),timeout=15);resources.append(sock)
-        t=paramiko.Transport(sock);resources.append(t);t.banner_timeout=15;t.auth_timeout=20
-        t.get_security_options().key_types=('ssh-ed25519',);t.start_client(timeout=15)
+        t=start_schedule_transport(paramiko,resources)
         k=t.get_remote_server_key();fingerprint='SHA256:'+base64.b64encode(hashlib.sha256(k.asbytes()).digest()).decode().rstrip('=')
         d.require(k.get_name()=='ssh-ed25519' and fingerprint==d.FINGERPRINT,'Host key mismatch; password not sent')
         t.auth_password(d.USER,password);password=None;d.require(t.is_authenticated(),'SFTP authentication incomplete')
