@@ -94,11 +94,17 @@ def select(env, getter=api, now=None):
         return {'mode': 'audit', 'reason': 'previous_audit_not_successful'}, None
     name = f'{PREFIX}-{run_id}-{attempt-1}'
     found, seen = [], set()
+    expected_total = None
     for page in range(1, 4):
         listing = getter(f'actions/runs/{run_id}/artifacts?per_page=100&page={page}')
         entries, total = listing.get('artifacts'), listing.get('total_count')
         require(isinstance(entries, list) and len(entries) <= 100 and type(total) is int
                 and 0 <= total <= 300, 'Incomplete audit artifact listing')
+        if expected_total is None:
+            expected_total = total
+        require(total == expected_total, 'Audit artifact listing changed during pagination')
+        require(len(entries) == min(100, max(0, expected_total - len(seen))),
+                'Audit artifact page size differs from total')
         for artifact in entries:
             require(isinstance(artifact, dict) and type(artifact.get('id')) is int and
                     artifact['id'] > 0 and artifact['id'] not in seen, 'Invalid audit artifact identity')

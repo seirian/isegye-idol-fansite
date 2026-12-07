@@ -87,6 +87,43 @@ class RecoveryRequestTests(unittest.TestCase):
             with self.subTest(key=key), self.assertRaises(ValueError): request.select(self.env,self.get,self.at)
             self.audit[key]=saved
 
+    def test_changed_artifact_total_cannot_authorize_apply(self):
+        # A first page reporting 150 entries and a second reporting 101
+        # would previously be accepted if the accumulated count matched 101.
+        first = [{'id': i, 'name': 'other'} for i in range(1000, 1100)]
+        def getter(path, binary=False):
+            if path.endswith('page=1'):
+                return {'total_count': 150, 'artifacts': first}
+            if path.endswith('page=2'):
+                return {'total_count': 101, 'artifacts': [self.artifact]}
+            if binary:
+                self.fail('Inconsistent listing must not download an audit')
+            return self.get(path, binary)
+        with self.assertRaisesRegex(ValueError, 'listing changed'):
+            request.select(self.env, getter, self.at)
+
+    def test_consistent_multipage_artifact_listing_binds_exact_audit(self):
+        first = [{'id': i, 'name': 'other'} for i in range(1000, 1100)]
+        def getter(path, binary=False):
+            if path.endswith('page=1'):
+                return {'total_count': 101, 'artifacts': first}
+            if path.endswith('page=2'):
+                return {'total_count': 101, 'artifacts': [self.artifact]}
+            return self.get(path, binary)
+        result, audit = request.select(self.env, getter, self.at)
+        self.assertEqual(result['mode'], 'apply')
+        self.assertEqual(audit, self.audit)
+
+    def test_inconsistent_page_size_cannot_authorize_apply(self):
+        def getter(path, binary=False):
+            if path.endswith('page=1'):
+                return {'total_count': 2, 'artifacts': [self.artifact]}
+            if binary:
+                self.fail('Incomplete listing must not download an audit')
+            return self.get(path, binary)
+        with self.assertRaisesRegex(ValueError, 'page size'):
+            request.select(self.env, getter, self.at)
+
     def test_extra_archive_member_and_stale_diagnostic_rejected(self):
         self.rebuild(extra='../injected')
         with self.assertRaises(ValueError): request.select(self.env,self.get,self.at)
