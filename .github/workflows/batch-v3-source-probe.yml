@@ -21,12 +21,22 @@ jobs:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
         with: {persist-credentials: false}
       - run: python -m pip install beautifulsoup4==4.14.3
+      - name: Test portable evidence without accessing the network
+        env: {PYTHONPATH: scripts}
+        run: python -m unittest discover -s tests -p 'test_v3_probe_export_dec08.py' -v
       - name: Make at most one request per chart; do not register or start a trial
+        id: probe
         env:
           PYTHONPATH: scripts
         run: |
           mkdir -p test-results/batch-v3
           python -m batch_v3 probe --state-root "$RUNNER_TEMP/batch-v3-source-preflight" > test-results/batch-v3/source-preflight.json
+      - name: Independently reparse archived bytes and export only public ranks
+        id: export_rows
+        if: '!cancelled() && (steps.probe.outcome == ''success'' || steps.probe.outcome == ''failure'')'
+        env: {PYTHONPATH: scripts}
+        run: |
+          python -m batch_v3.export_observation --state "$RUNNER_TEMP/batch-v3-source-preflight" --report test-results/batch-v3/source-preflight.json --output test-results/batch-v3/observation.json
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         if: always()
         with:
@@ -34,3 +44,10 @@ jobs:
           path: test-results/batch-v3/source-preflight.json
           if-no-files-found: error
           retention-days: 14
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        if: '!cancelled() && steps.export_rows.outcome == ''success'''
+        with:
+          name: batch-v3-public-ranks-${{ github.run_id }}-${{ github.run_attempt }}
+          path: test-results/batch-v3/observation.json
+          if-no-files-found: error
+          retention-days: 90
