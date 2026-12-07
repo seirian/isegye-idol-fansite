@@ -1,9 +1,9 @@
 {
   "schemaVersion": 3,
-  "requestId": "v3-source-preflight-20261201-resolver-fallback",
-  "purpose": "Bounded validation of the reviewed DNS-address fallback change after the minimum15-minute cooldown",
-  "requestedAt": "2026-12-01T13:40:02Z",
-  "previousRunId": 46655921158,
+  "requestId": "v3-source-preflight-20261208-portable-observation",
+  "purpose": "Verify isolated collection and recoverable public ID/rank pairs against the original response for the current source hour, independently of the retrospective incident cutoff. Do not schedule, deploy, publish, or repair a historical hour.",
+  "requestedAt": "2026-12-07T15:37:41Z",
+  "previousRunId": 46658863647,
   "maximumHttpRequests": 2,
   "starts72HourTrial": false,
   "productionWrites": false
