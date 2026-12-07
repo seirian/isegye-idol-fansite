@@ -1,0 +1,26 @@
+name: Dec 8 incident - immutable run inventory (read only)
+on:
+  pull_request:
+    branches: [main]
+    types: [opened]
+permissions:
+  contents: read
+  actions: read
+jobs:
+  inventory:
+    if: github.repository == 'seirian/isegye-idol-fansite' && github.event.pull_request.head.repo.full_name == github.repository && github.head_ref == 'ops/batch-cutover-20261208'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with: {persist-credentials: false}
+      - run: python -m unittest discover -s tests -p 'test_dec08_batch_inventory.py' -v
+      - run: python scripts/dec08_batch_inventory.py
+        env:
+          GH_TOKEN: ${{ github.token }}
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: dec08-batch-inventory-${{ github.run_id }}-${{ github.run_attempt }}
+          path: batch-incident-evidence/
+          if-no-files-found: error
+          retention-days: 90
