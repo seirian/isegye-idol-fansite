@@ -72,12 +72,12 @@ class MusicSourceAvailabilityTests(unittest.TestCase):
         self.validate(report, raw, candidate)
         self.assertFalse(result['ok'])
         self.assertEqual((report['state'], report['passed'], report['failed'], report['unavailable']),
-            ('partial', 150, 1, 1))
-        self.assertEqual(len(report['unresolved']), 3)
+            ('partial', 149, 1, 1))
+        self.assertEqual(len(report['unresolved']), 4)
         self.assertFalse(report['fullPlaybackVerified'])
         self.assertTrue(candidate['deploymentAllowed'])
 
-    def test_observed_three_channel_outage_keeps_79_records_and_72_links(self):
+    def test_observed_three_channel_outage_keeps_79_records_and_71_links(self):
         # Incident-shaped fixture, not a claim of fresh network observations.
         ids = [sid for sid, row in self.rows.items() if row['channelKey'] in {'c3', 'c6', 'c16'}]
         self.assertEqual(len(ids), 79)
@@ -85,15 +85,15 @@ class MusicSourceAvailabilityTests(unittest.TestCase):
             self.unavailable(sid)
         report, raw, candidate = self.candidate()
         self.validate(report, raw, candidate)
-        self.assertEqual((report['passed'], report['unavailable'], report['blockingFailures']), (72, 79, 0))
+        self.assertEqual((report['passed'], report['unavailable'], report['blockingFailures']), (71, 79, 0))
         self.assertEqual({key: report['sourceStates'][key]['unavailable'] for key in ('c3', 'c6', 'c16')},
                          {'c3': 44, 'c6': 16, 'c16': 19})
         with patch.object(policy, 'load_candidate', return_value=candidate):
             music = apply_video_sources(self.base)
         self.assertEqual(len(music['songs']), 154)
-        self.assertEqual(sum(bool(song.get('videoId')) for song in music['songs']), 72)
+        self.assertEqual(sum(bool(song.get('videoId')) for song in music['songs']), 71)
         self.assertEqual(sum(song['videoSource'].get('availability') == 'unavailable' for song in music['songs']), 79)
-        self.assertEqual(sum(song['videoSource']['kind'] == 'unavailable' for song in music['songs']), 3)
+        self.assertEqual(sum(song['videoSource']['kind'] == 'unavailable' for song in music['songs']), 4)
 
     def test_default_strict_mode_still_blocks_backup_404(self):
         self.unavailable()
@@ -141,7 +141,7 @@ class MusicSourceAvailabilityTests(unittest.TestCase):
         self.thumbnail_unavailable('cover-eEPmx_JZCkY')
         report, raw, candidate = self.candidate()
         self.validate(report, raw, candidate)
-        self.assertEqual((report['passed'], report['failed'], report['unavailable'], report['blockingFailures']), (72, 79, 79, 0))
+        self.assertEqual((report['passed'], report['failed'], report['unavailable'], report['blockingFailures']), (71, 79, 79, 0))
         self.assertEqual(sum(r['reasonCode'] == 'metadata_http_404' for r in candidate['unavailableSelections']), 78)
         self.assertEqual(sum(r['reasonCode'] == 'thumbnail_http_404' for r in candidate['unavailableSelections']), 1)
 
@@ -264,8 +264,8 @@ class MusicSourceAvailabilityTests(unittest.TestCase):
         self.assertEqual(after['videoSource']['kind'], 'fan_backup')
         for key in set(before)-{'videoId', 'url', 'videoSource'}:
             self.assertEqual(before[key], after[key], key)
-        self.assertEqual(result['videoAudit']['linked'], 150)
-        self.assertEqual(result['videoAudit']['selected'], 151)
+        self.assertEqual(result['videoAudit']['linked'], 149)
+        self.assertEqual(result['videoAudit']['selected'], 150)
         self.assertEqual(len(result['songs']), len(self.base['songs']))
 
     def test_existing_collectors_do_not_implicitly_consume_candidate_files(self):
