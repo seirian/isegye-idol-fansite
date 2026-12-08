@@ -14,7 +14,7 @@ LEGACY_HOOK = """        // ISEGYE-BATCH-MONITOR: every asset and JSON uses the 
 HOOK = LEGACY_HOOK + """        // Fixed login context: shared UI, existing CSRF, no arbitrary next URL.
         if (in_array($path, ['/auth/login','/auth/logout'], true) && ($_GET['notice'] ?? null) === 'batch-admin') {
             require_once $this->runtime.'/BatchMonitor.php';
-            if ($path === '/auth/logout') { BatchMonitor::switchAccount($this->root); return; }
+            if ($path === '/auth/logout') { BatchMonitor::switchAccount($this->config['origin']); return; }
             if (!in_array($method, ['GET','HEAD'], true)) { self::respond(405, 'Method not allowed', 'text/plain'); return; }
             BatchMonitor::login($access, $this->config['clientId'], $access['role'] === null ? Session::issueNonce() : '', Session::csrf()); return;
         }
@@ -43,7 +43,7 @@ MANUAL_HOOK = """        // Separate capability worker and live-session administ
         }
         if (in_array($path, ['/ops/batches/control','/ops/batches/manual.js','/ops/batches/manual.css'], true)) {
             require_once $this->runtime.'/BatchManual.php';
-            BatchManual::serve($this->root, $path, $access, $this->config['origin']); return;
+            BatchManual::serve($this->root, fn($id) => $this->store->access($id)); return;
         }
 """
 
