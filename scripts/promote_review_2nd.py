@@ -54,6 +54,7 @@ def adapt_app(code):
     code = one(code, "+' · 2차 검토'", "+' · ISEGYE 팬 아카이브'")
     code = code.replace('이 브라우저의 검토용 저장함에 담았습니다.', '이 브라우저의 저장함에 담았습니다.')
     code = code.replace('이 검토본에 포함되지 않은 항목입니다.', '현재 등록되지 않은 항목입니다.')
+    code = code.replace('이 페이지는 검토용입니다.', '이 페이지는 검토용입니다.') if False else code
     code = code.replace('이 검토 페이지 안의', '이 사이트 안의').replace('검토 파일이 필요합니다.', '해당 파일이 필요합니다.')
     code = code.replace('isegye-review-2nd-browser-only', 'isegye-archive-browser-only').replace('isegye-review2-saved.json', 'isegye-saved.json')
     old = '검토용 저장 자료 기준입니다. 공지 원문 변경·삭제와 현재 수집 상태는 실시간으로 반영되지 않습니다.'
@@ -74,9 +75,8 @@ def adapt_legacy(code, baseline):
     extra += (ROOT/'catalog/daily-music.js').read_text().split('let dailyMusicPending=')[0]
     extra += detail + report
     code = one(code, 'const wrap=(page,html)=>', extra+'\nconst wrap=(page,html)=>')
-    code = one(code, 'return {footer:operatingFooter,',
+    return one(code, 'return {footer:operatingFooter,',
                "return {record:id=>wrap('record',detailView(id)),report:p=>wrap('report',reportView(p)),applyMusic:feed=>{applyDailyMusic(feed);return CATALOG.music;},footer:operatingFooter,")
-    return code
 
 
 def runtime(baseline, data):
@@ -115,6 +115,7 @@ def build(baseline):
     legacy = adapt_legacy((review/'production-ui.js').read_text(),baseline)
     app = content_polish.adapt_app(community.adapt_app(member_legal.adapt_app(app)))
     app = (ROOT/'site/notice-details.js').read_text() + '\n' + app
+    detail_anchor='<p class="detail-copy">${esc(r.summary)}</p><div class="notice-box"><strong>이 날짜는 공지가 게시된 날짜입니다. 원문</strong>'
     detail_anchor='<p class="detail-copy">${esc(r.summary)}</p><div class="notice-box"><strong>이 날짜는 공지가 게시된 날짜입니다.</strong>'
     if app.count(detail_anchor)!=1:raise ValueError('Notice detail slot moved')
     app=app.replace(detail_anchor,'<p class="detail-copy">${esc(r.summary)}</p>${archiveNoticeHighlights(r)}<div class="notice-box"><strong>이 날짜는 공지가 게시된 날짜입니다.</strong>',1)
@@ -147,6 +148,7 @@ def build(baseline):
     # The original floating account control must clear the newly approved mobile nav.
     css=(out/'src/styles.css').read_text()+'\n@media(max-width:640px){body .isegye-account-link{bottom:calc(82px + env(safe-area-inset-bottom));}}\n'
     css += '\n' + community.css() + '\n' + content_polish.css() + '\n.notice-facts{padding-left:22px;line-height:1.8}.notice-facts li{padding:5px 0;overflow-wrap:anywhere}\n'
+    css += '\n' + (ROOT/'site/archive-intro.css').read_text()
     (out/'src/styles.css').write_text(css)
     (out/'src/app.js').write_text(app)
     (out/'src/production-ui.js').write_text(legacy)
@@ -163,7 +165,11 @@ def build(baseline):
     html = html.replace('<script src="src/app.js"></script>', '<script src="src/app.js"></script><script src="src/runtime-feeds.js"></script>')
     html = re.sub(r'<title>.*?</title>', '<title>ISEGYE! · 이세계아이돌 비공식 팬 아카이브</title>',html)
     html = re.sub(r'<meta name="description"[^>]+>', '<meta name="description" content="이세계아이돌의 소식과 일정, 음악과 콘텐츠, 함께한 활동 기록을 찾는 비공식 팬 아카이브.">',html)
-    html = html.replace('2차 검토 페이지를 열고 있습니다.','팬 아카이브를 열고 있습니다.').replace('이 페이지는 운영 사이트와 분리된 2차 검토본입니다.','공식 원본에서 최신 내용을 확인해 주세요.')
+    if not (out/'assets/isegye-group-hero.webp').is_file():
+        raise ValueError('Missing archive intro illustration')
+    html = one(html, '<div id="app"><p class="boot">2차 검토 페이지를 열고 있습니다.</p></div>', (ROOT/'site/archive-intro.html').read_text().strip())
+    html = one(html, '</head>', '<link rel="preload" as="image" type="image/webp" href="assets/isegye-group-hero.webp">\n</head>')
+    html = html.replace('이 페이지는 운영 사이트와 분리된 2차 검토본입니다.','공식 원본에서 최신 내용을 확인해 주세요.')
     if mode == 'production':
         html = html.replace('content="noindex,nofollow"','content="index,follow"')
         html = html.replace('</head>', '<link rel="canonical" href="https://isegye-idol.kr/">\n</head>')
