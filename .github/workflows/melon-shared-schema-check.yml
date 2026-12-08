@@ -1,0 +1,53 @@
+name: Melon isolated shared database installation check
+on:
+  push:
+    branches: [trial/melon-inour-one-slot-20261208]
+    paths: ['trial/melon_host/shared_profile.py', '.github/workflows/melon-shared-schema-check.yml']
+permissions:
+  contents: read
+jobs:
+  shared:
+    if: github.repository == 'seirian/isegye-idol-fansite'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 6
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with: {persist-credentials: false}
+      - name: Build fixed namespace and validate PHP
+        run: |
+          python3 trial/melon_host/shared_profile.py shared_fixture "$RUNNER_TEMP/gen"
+          php -l "$RUNNER_TEMP/gen/index.php"
+          ! grep -Eq '\b(FROM|INTO) melon_trial_(capture|attempt)\b' "$RUNNER_TEMP/gen/index.php"
+          mkdir transfer
+          cp trial/melon_host/{shared_profile.py,schema.sql,index.php} transfer/
+      - name: Prove guards, create, constraints and existing data preservation (disposable DB only)
+        shell: bash
+        run: |
+          set -euo pipefail
+          docker run -d --name mtrial --network none -e MARIADB_ALLOW_EMPTY_ROOT_PASSWORD=1 mariadb:10.6.22 --skip-networking
+          sql() { docker exec -i mtrial mariadb -uroot -NB "$@"; }
+          for i in $(seq 1 45); do if docker exec mtrial sh -c 'test "$(cat /proc/1/comm)" = mariadbd' && sql -e 'SELECT 1' >/dev/null; then break; fi; sleep 2; done
+          sql -e "CREATE DATABASE shared_fixture; CREATE DATABASE other_fixture; CREATE TABLE shared_fixture.unrelated(id INT PRIMARY KEY, label VARBINARY(32)); INSERT INTO shared_fixture.unrelated VALUES (7,'untouched');"
+          install="$RUNNER_TEMP/gen/install.sql"
+          fail_import() { if sql "$@" < "$install" >"$RUNNER_TEMP/import.out" 2>"$RUNNER_TEMP/import.err"; then echo 'Unexpected success'; return 1; fi; grep -q '45000' "$RUNNER_TEMP/import.err"; }
+          fail_import; fail_import other_fixture
+          test "$(sql -e "SELECT COUNT(*) FROM information_schema.tables WHERE table_schema='other_fixture'")" = 0
+          sql shared_fixture -e 'CREATE TABLE isegye_melon_trial_capture (existing INT); INSERT INTO isegye_melon_trial_capture VALUES (17)'
+          fail_import shared_fixture
+          test "$(sql shared_fixture -e 'SELECT existing FROM isegye_melon_trial_capture')" = 17
+          test "$(sql -e "SELECT COUNT(*) FROM information_schema.tables WHERE table_schema='shared_fixture' AND table_name='isegye_melon_trial_attempt'")" = 0
+          # Only remove the synthetic collision in the disposable test container. Never part of install.sql.
+          sql shared_fixture -e 'DROP TABLE isegye_melon_trial_capture'
+          sql shared_fixture < "$install"
+          fail_import shared_fixture
+          test "$(sql -e "SELECT COUNT(*) FROM information_schema.tables WHERE table_schema='shared_fixture' AND table_comment='isegye:melon-one-slot:shared:v1' AND engine='InnoDB'")" = 2
+          test "$(sql shared_fixture -e 'SELECT label FROM unrelated WHERE id=7')" = untouched
+          if sql shared_fixture -e "INSERT INTO isegye_melon_trial_capture(slot_utc,chart,source_sha,ranks_sha,source_bytes,ranks_bytes) VALUES(1,'melon_top100',REPEAT('a',64),REPEAT('b',64),'x','y')"; then exit 1; fi
+          sql shared_fixture -e "INSERT INTO isegye_melon_trial_attempt(slot_utc,chart) VALUES(1,'melon_top100')"
+          if sql shared_fixture -e "INSERT INTO isegye_melon_trial_attempt(slot_utc,chart) VALUES(1,'melon_top100')"; then exit 1; fi
+          echo 'PASS wrong/unselected database, collision before DDL, existing row preserved, 2 namespaced tables, repeat refused, FK and duplicate key refused; not a hosting run.'
+      - name: Export reviewed build sources only
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with: {name: 'shared-schema-build-${{ github.run_id }}-${{ github.run_attempt }}', path: transfer/, retention-days: 14}
+      - if: always()
+        run: docker rm -f mtrial >/dev/null 2>&1 || true
