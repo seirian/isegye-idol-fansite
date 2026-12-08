@@ -3,9 +3,6 @@ import hashlib, http.client, json, os, re, secrets, stat, time
 from datetime import datetime, timezone
 from pathlib import Path
 import inour_sftp as d
-import auth_routing as routing
-import production_lock as locks
-from recover_production_lock import connection
 from build_batch_monitor_host import patched
 
 BASE = Path(__file__).resolve().parents[1]
@@ -53,8 +50,12 @@ def measure(r,report,send=post):
 
 def run(report):
     env=os.environ; sha=env['GITHUB_SHA']; target=env['PUBLISHED_SHA']
-    d.require(env.get('GITHUB_ACTIONS')=='true' and env.get('GITHUB_REPOSITORY')==locks.REPO and env.get('GITHUB_REF')=='refs/heads/main' and env.get('GITHUB_JOB')=='probe' and sha==target and re.fullmatch('[0-9a-f]{40}',sha),'Wrong probe identity')
+    d.require(env.get('GITHUB_ACTIONS')=='true' and env.get('GITHUB_REPOSITORY')=='seirian/isegye-idol-fansite' and env.get('GITHUB_REF')=='refs/heads/main' and env.get('GITHUB_JOB')=='probe' and sha==target and re.fullmatch('[0-9a-f]{40}',sha),'Wrong probe identity')
     d.require(env.get('PRODUCTION_PAUSED')!='true' and env.get('ISEGYE_ALBUMS_PAUSED')!='true','Paused')
+    # develop is intentionally not a production host. No fallback lock or credential path.
+    import auth_routing as routing
+    import production_lock as locks
+    from recover_production_lock import connection
     expected=patched((BASE/'auth/Gateway.php').read_text()).encode()
     password=env.pop('ISEGYE_SFTP_PASSWORD',''); d.require(bool(password),'SFTP secret unavailable')
     with connection(password) as r:
