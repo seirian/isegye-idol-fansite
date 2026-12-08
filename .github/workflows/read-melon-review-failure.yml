@@ -1,0 +1,27 @@
+name: Inspect isolated develop gate failure
+on:
+  push:
+    branches: [audit/melon-develop-music-backport-20261208]
+    paths: [.github/workflows/read-melon-review-failure.yml]
+permissions: {contents: read, actions: read}
+jobs:
+  inspect:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 3
+    steps:
+      - name: Read only the end of the affected test step
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          gh api repos/seirian/isegye-idol-fansite/actions/runs/48046154409/logs > "$RUNNER_TEMP/log.zip"
+          python - <<'PY'
+          import zipfile, os, re
+          with zipfile.ZipFile(os.environ['RUNNER_TEMP']+'/log.zip') as z:
+              hit=[n for n in z.namelist() if 'compose and verify the approved playground' in n.lower() and n.endswith('.txt')];assert len(hit)==1,hit
+              lines=z.read(hit[0]).decode('utf8','replace').splitlines()
+              text='\n'.join(lines[-55:]);text=re.sub(r'\x1b\[[0-9;]*m','',text)
+              open('gate-tail.txt','w').write(text[-15000:])
+          PY
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with: {name: failed-step, path: gate-tail.txt, retention-days: 2}
