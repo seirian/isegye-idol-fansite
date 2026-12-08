@@ -1,19 +1,14 @@
-"""One protected production web capability probe. No credential for the DB or chart requests."""
-import hashlib
-import http.client
-import json
-import os
-from pathlib import Path
-import re
-import secrets
-import stat
-import time
+"""Verify the actual HTTPS origin with an expiring hash-only grant. No DB or chart requests."""
+import hashlib, http.client, json, os, re, secrets, stat, time
 from datetime import datetime, timezone
+from pathlib import Path
 import inour_sftp as d
 import auth_routing as routing
 import production_lock as locks
 from recover_production_lock import connection
+from build_batch_monitor_host import patched
 
+BASE = Path(__file__).resolve().parents[1]
 ROUTE = '/ops/melon-trial/runtime_check.php'
 GRANT = d.ROOT + '/.melon-preflight-grant'
 KEYS = {'curl','dom','pdo_mysql'}
@@ -39,7 +34,6 @@ def measure(r,report,send=post):
     raw=f'{int(time.time())+300} {hashlib.sha256(key.encode()).hexdigest()}\n'.encode()
     created=False
     try:
-        # The exclusive file contains only a verifier, never the request key. Modes other than 0600 are inert.
         r.new(GRANT,raw); created=True; r.s.chmod(GRANT,0o600)
         d.require(stat.S_IMODE(r.info(GRANT).st_mode)==0o600 and r.read(GRANT)==raw,'Grant readback failed')
         d.require(denied(send(secrets.token_hex(32))),'Invalid key not denied')
@@ -49,7 +43,6 @@ def measure(r,report,send=post):
         d.require(isinstance(result,dict) and set(result)==KEYS and all(type(x) is bool for x in result.values()) and (code==200)==all(result.values()),'Origin result inconsistent')
         report['modules']=result
     finally:
-        # Includes lost upload acknowledgement. Never unlink unknown or pre-existing bytes.
         state=r.read(GRANT)
         if state==raw: r.remove_own(GRANT,raw)
         else: d.require(not created and state is None,'Grant changed; manual review required')
@@ -62,10 +55,10 @@ def run(report):
     env=os.environ; sha=env['GITHUB_SHA']; target=env['PUBLISHED_SHA']
     d.require(env.get('GITHUB_ACTIONS')=='true' and env.get('GITHUB_REPOSITORY')==locks.REPO and env.get('GITHUB_REF')=='refs/heads/main' and env.get('GITHUB_JOB')=='probe' and sha==target and re.fullmatch('[0-9a-f]{40}',sha),'Wrong probe identity')
     d.require(env.get('PRODUCTION_PAUSED')!='true' and env.get('ISEGYE_ALBUMS_PAUSED')!='true','Paused')
+    expected=patched((BASE/'auth/Gateway.php').read_text()).encode()
     password=env.pop('ISEGYE_SFTP_PASSWORD',''); d.require(bool(password),'SFTP secret unavailable')
     with connection(password) as r:
-        password=None
-        r.directory('/web');r.directory(d.ROOT)
+        password=None; r.directory('/web');r.directory(d.ROOT)
         d.require(r.read(d.ROOT+'/.isegye-owner')==d.OWNER and r.info('/web/.yeop-migration-lock') is None and r.info(d.ROOT+'/.auth-stage-lock') is None,'Wrong owner or maintenance')
         lock=locks.acquire(r,purpose='melon_web_preflight',report=report,commit=sha)
         try:
@@ -74,9 +67,7 @@ def run(report):
             meta=json.loads(r.read(build));d.require(meta.get('commit')==sha and meta.get('mode')=='production','Current published release differs')
             ep=d.ROOT+'/access.php'; entry=r.read(ep); m=re.search(rb"/\.auth-runtime/(g[0-9a-f]{12})'",entry or b'');d.require(m is not None,'Unrecognized runtime')
             runtime=m[1].decode(); base=d.ROOT+'/.auth-runtime/'+runtime+'/';r.parents(base+'Gateway.php')
-            d.require(entry==routing.entry(r.read(base+'access.php.template'),runtime),'Unexpected entry')
-            gw=r.read(base+'Gateway.php');manifest=json.loads(r.read(base+'manifest.json'));hook=(Path(__file__).resolve().parents[1]/'monitoring/melon_preflight_hook.php.inc').read_bytes()
-            d.require(gw is not None and gw.count(hook)==1 and manifest['files']['Gateway.php']==d.digest(gw),'Reviewed handler not installed in active runtime')
+            d.require(entry==routing.entry(r.read(base+'access.php.template'),runtime) and r.read(base+'Gateway.php')==expected,'Active gateway does not match reviewed release')
             report.update(release=rid,runtime=runtime,publishedCommit=sha)
             protected=r.snapshot(); measure(r,report)
             d.require(r.read(ep)==entry and r.read(d.ROOT+'/.htaccess')==router and r.snapshot()==protected,'Protected state changed')
