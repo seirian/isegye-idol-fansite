@@ -47,7 +47,7 @@ class HomeReleaseTests(unittest.TestCase):
                 'verifiedPortraitCount': 6, 'profileSource': 'Genie Music',
                 'groupHero': {'sha256': original['groupImageSha256']},
                 'live': {'members': 6, 'failureMeansOffline': False},
-                'catalog': {'songs': 154, 'channels': 21}, 'musicVideoAudit': {'linked': 151},
+                'catalog': {'songs': 154, 'channels': 21}, 'musicVideoAudit': {'linked': 150},
                 'visualHistory': {'historyItems': 55, 'navigationCount': 7},
                 'homeReview': {'livePreserved': True, 'communitySubmissionBanner': False, 'sections': release.SECTIONS}}
         (source / 'build-info.json').write_text(json.dumps(meta))

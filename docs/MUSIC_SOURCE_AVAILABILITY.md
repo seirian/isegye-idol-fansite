@@ -48,9 +48,9 @@
 
 `test-results/music-sources/source-audit.json`은 `passed`, `failed`, `unavailable`,
 `blockingFailures`, 채널별 `sourceStates`, 기존 `unresolved`를 분리한다.
-백업 영상 79개를 비활성화한 경우 `passed=72`, `failed=79`, `unavailable=79`,
-`blockingFailures=0`, `state=partial`이다. 기존 미연결 3곡은 `unresolved`로 별도 보존한다.
-부분 실패를 `passed=151` 또는 `complete`로 바꾸지 않는다.
+백업 영상 79개를 비활성화한 경우 `passed=71`, `failed=79`, `unavailable=79`,
+`blockingFailures=0`, `state=partial`이다. 미연결 4곡은 `unresolved`로 별도 보존한다.
+부분 실패를 `passed=150` 또는 `complete`로 바꾸지 않는다.
 
 `source-availability.json`은 감사 원본 바이트의 SHA-256, 선택 매핑 SHA-256,
 저장소·전체 커밋 SHA·run ID·attempt, 검사 시각, 비활성화할 정확한 곡·영상 ID를 묶는다.
@@ -60,7 +60,7 @@
 1. 같은 저장소, 같은 커밋, 같은 run, 같은 준비 attempt.
 2. 24시간 이내이며 2분 넘게 미래가 아닌 원본 검사 시각.
 3. 두 파일의 바이트 해시·원본 검사 내용·재계산한 수량 및 상태 일치.
-4. 모든 151개 선택에 대한 중복 없는 검사와 기존 미연결 3곡 유지.
+4. 모든 150개 선택에 대한 중복 없는 검사와 미연결 4곡 유지.
 5. 최종 운영 데이터와 런타임 음악 피드의 불변 기준 데이터 모두 재생 차단 유지.
 
 후속 게시 단계만 재실행할 때 `MUSIC_SOURCE_AUDIT_ORIGIN_ATTEMPT`를 사용할 수 있다.

@@ -18,7 +18,7 @@ ROOT = Path(__file__).resolve().parents[1]
 REPOSITORY = 'seirian/isegye-idol-fansite'
 # Exact config + song/video/kind/uploader mappings reviewed before this change.
 # A new mapping requires a separate source review; 404 never approves it.
-REVIEWED_SELECTION_SHA256 = '5663e8f2d1d4a4af38d3beb0cd77ec44e7a3239c630ec78da497e6ce3a53e2aa'
+REVIEWED_SELECTION_SHA256 = 'dd87c7ef49539f5b39043864befc170fa2b211fdca3c011a78b6a65902c11158'
 POLICY = 'reviewed-fan-backup-availability-404-v2'
 MAX_AGE = timedelta(hours=24)
 

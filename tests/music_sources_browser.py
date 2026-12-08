@@ -28,9 +28,9 @@ try:
   catalog_songs=json.loads(catalog_match.group(1))['music']['songs']
   check('selected commit matches',info['commit']==os.environ.get('GITHUB_SHA',info['commit']))
   music_audit=info['musicVideoAudit'];availability=music_audit.get('availability')
-  check('all 154 reviewed; 151 selections retained',music_audit['songs']==154 and music_audit.get('selected',music_audit['linked'])==151)
+  check('all 154 reviewed; 150 selections retained',music_audit['songs']==154 and music_audit.get('selected',music_audit['linked'])==150)
   if availability:
-   check('unavailable sources remain partial and inactive',availability['available']==music_audit['linked'] and availability['available']+availability['unavailable']==151 and availability['blocked']==0 and availability['state']==('partial' if availability['unavailable'] else 'complete'))
+   check('unavailable sources remain partial and inactive',availability['available']==music_audit['linked'] and availability['available']+availability['unavailable']==150 and availability['blocked']==0 and availability['state']==('partial' if availability['unavailable'] else 'complete'))
   examples=[('rewind','fgSXAKsq-Vo','official_mv'),('be-my-light','3cEUPoPXz7E','official_mv'),('your-turn','8e1Npb3wKyY','official_audio'),('cat-save-world','zGOzGcEbd-s','official_mv'),('cover-TYB9ScXvq34','IajO_xnbyFE','fan_backup'),('cover-buJjUHSalVA','BD6RZwsTvcs','karaoke_tj')]
   for sid,vid,kind in examples:
    page.goto(URL+'#/song/'+sid,wait_until='networkidle');page.locator('.catalog-song-detail').wait_for()
@@ -47,7 +47,7 @@ try:
    if kind=='fan_backup':check('backup explicit and original retained','비공식' in page.locator('.music-source-info').inner_text() and page.locator('a[href="https://www.youtube.com/watch?v=TYB9ScXvq34"]').count()==1)
    if kind=='karaoke_tj':check('karaoke is not member vocals','멤버 가창 영상이 아닌' in page.locator('.music-source-info').inner_text())
    if sid in ('rewind','cover-TYB9ScXvq34','cover-buJjUHSalVA'):page.screenshot(path=str(OUT/(kind+'-desktop.png')),full_page=True)
-  for sid in ('cover-WItY2T5zz1A','cover-7E_cZ9eU3ZE','cover-q8iiUYJsOUM'):
+  for sid in ('cover-WItY2T5zz1A','cover-7E_cZ9eU3ZE','cover-q8iiUYJsOUM','cover-DPEtmqvaKqY'):
    page.goto(URL+'#/song/'+sid,wait_until='networkidle');check(sid+' no wrong substitution',page.locator('.catalog-song-detail-visual .music-video-art').count()==0 and page.locator('.music-source-info[data-video-kind=unavailable]').count()==1)
   unavailable_examples=[{'id':s['id'],'videoId':s['videoSource']['reviewedVideoId']} for s in catalog_songs if s.get('videoSource',{}).get('availability')=='unavailable'][:3]
   for row in unavailable_examples:

@@ -22,9 +22,9 @@ def validate(meta, approval):
         from music_source_availability import load_candidate, public_evidence
         candidate = load_candidate(*selections())
         if (candidate is None or music.get('availability') != public_evidence(candidate)
-                or music.get('selected') != 151 or music.get('linked') != candidate['available']):
+                or music.get('selected') != 150 or music.get('linked') != candidate['available']):
             raise RuntimeError('Music availability is not bound to the verified source audit')
-    elif music.get('linked') != 151:
+    elif music.get('linked') != 150:
         raise RuntimeError('Approved reviewed music selection is incomplete')
     if meta.get('live',{}).get('failureMeansOffline') is not False:raise RuntimeError('LIVE error safety contract changed')
 

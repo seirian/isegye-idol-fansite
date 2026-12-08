@@ -87,7 +87,7 @@ class MusicEvidence(unittest.TestCase):
         self.assertEqual(result['state'], 'attention')
         self.assertEqual(result['backupAvailability']['state'], 'partial')
         self.assertEqual((result['backupAvailability']['available'], result['backupAvailability']['selected'],
-                          result['backupAvailability']['unavailable']), (72, 151, 79))
+                          result['backupAvailability']['unavailable']), (71, 150, 79))
         self.assertEqual(self.report['failed'], 79)
         self.assertIsNone(self.pub['sourceAt'])
         self.assertTrue(watchdog.evidence_ok('music', self.files(), self.due, AT))
