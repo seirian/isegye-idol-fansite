@@ -47,6 +47,12 @@ MANUAL_HOOK = """        // Separate capability worker and live-session administ
         }
 """
 
+SLOT_HOOK = """        if ($path === '/ops/melon-trial/one-slot') {
+            require_once $this->runtime.'/MelonOneSlot.php';
+            MelonOneSlot::serve($this->root); return;
+        }
+"""
+
 def patched(source):
     original = readonly_patched(source)
     if original.count(LEGACY_HOOK) != 1:
@@ -55,7 +61,7 @@ def patched(source):
     probe = (ROOT/'monitoring/melon_preflight_hook.php.inc').read_text()
     if result.count(ANCHOR) != 1 or 'ISEGYE-MELON-WEB-PREFLIGHT' in result or 'Visibility::administratorOnly(' not in result[:result.index(ANCHOR)]:
         raise ValueError('Preflight must follow existing access checks')
-    return result.replace(ANCHOR, probe+ANCHOR, 1)
+    return result.replace(ANCHOR, probe+SLOT_HOOK+ANCHOR, 1)
 
 
 def main():
@@ -63,7 +69,7 @@ def main():
     out = ROOT/'auth-bundle'
     (out/'Gateway.php').write_text(patched((ROOT/'auth/Gateway.php').read_text()))
     (out/'BatchMonitor.php').write_bytes((ROOT/'monitoring/BatchMonitor.php').read_bytes())
-    for name in ('BatchManual.php','manual.js','manual.css'):
+    for name in ('BatchManual.php','manual.js','manual.css','MelonOneSlot.php'):
         (out/name).write_bytes((ROOT/'monitoring'/name).read_bytes())
     files = {p.relative_to(out).as_posix():hashlib.sha256(p.read_bytes()).hexdigest() for p in sorted(out.rglob('*')) if p.is_file() and p.name != 'manifest.json'}
     runtime = 'g'+hashlib.sha256(json.dumps(files, sort_keys=True).encode()).hexdigest()[:12]
