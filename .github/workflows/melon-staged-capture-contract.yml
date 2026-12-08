@@ -2,7 +2,7 @@ name: Melon staged capture contract (no hosting access)
 on:
   push:
     branches: [trial/melon-inour-one-slot-20261208]
-    paths: ['trial/melon_host/stage_capture_gateway.py', '.github/workflows/melon-staged-capture-contract.yml']
+    paths: ['trial/melon_host/stage_capture_gateway.py','trial/melon_host/check_existing_delegation.sql','.github/workflows/melon-staged-capture-contract.yml']
 permissions: {contents: read, actions: read}
 jobs:
   local:
@@ -18,7 +18,7 @@ jobs:
           gh api repos/seirian/isegye-idol-fansite/actions/artifacts/16164483227/zip > archive.zip
           echo '824665e4bede115ec49b720ed61446bea035342a3c3a2fdf72df2482e44adb9a  archive.zip' | sha256sum -c -
           unzip -p archive.zip production-candidate.tar.gz | tar -xz auth-bundle/Gateway.php
-      - name: Test generated scope check with real server grant output; reject broad privilege and partial grants
+      - name: Check real table privileges and read-only delegation query (no hosting access)
         run: |
           set -euo pipefail; umask 077; trap 'docker rm -f melon-grants >/dev/null 2>&1 || true' EXIT
           sudo apt-get -qq update; sudo apt-get -qq install -y php8.3-cli php8.3-mysql
@@ -26,6 +26,7 @@ jobs:
           docker run -d --name melon-grants --network none -e MARIADB_ALLOW_EMPTY_ROOT_PASSWORD=1 -v "$T/socket:/sock" mariadb:10.6.22 --skip-networking --socket=/sock/db.sock
           for i in $(seq 1 40); do if docker exec melon-grants sh -c 'test "$(cat /proc/1/comm)" = mariadbd && mariadb --socket=/sock/db.sock -uroot -e "SELECT 1"' >/dev/null 2>&1; then break; fi; sleep 1; done
           db(){ docker exec -i melon-grants mariadb --socket=/sock/db.sock -uroot "$@"; }
+          client(){ docker exec -i -e MYSQL_PWD=disposable melon-grants mariadb --socket=/sock/db.sock -ufixture -NB "$@"; }
           db -e 'CREATE DATABASE seirian'; python trial/melon_host/shared_profile.py seirian "$T/schema"; db seirian < "$T/schema/install.sql"
           db -e "CREATE USER 'fixture'@'localhost' IDENTIFIED BY 'disposable'; GRANT SELECT,INSERT ON seirian.isegye_melon_trial_attempt TO 'fixture'@'localhost'; GRANT SELECT,INSERT ON seirian.isegye_melon_trial_capture TO 'fixture'@'localhost';"
           python trial/melon_host/stage_capture_gateway.py "$T/auth-bundle/Gateway.php" "$T/staged"; php8.3 -l "$T/staged/Gateway.php"; php8.3 -l "$T/staged/MelonCapture.php"
@@ -42,5 +43,10 @@ jobs:
           db -e "GRANT UPDATE ON seirian.isegye_melon_trial_capture TO 'fixture'@'localhost'"; test "$(php8.3 "$T/guard.php")" = DENY
           db -e "REVOKE UPDATE ON seirian.isegye_melon_trial_capture FROM 'fixture'@'localhost'; REVOKE INSERT ON seirian.isegye_melon_trial_attempt FROM 'fixture'@'localhost'"; test "$(php8.3 "$T/guard.php")" = DENY
           db -e "GRANT ALL ON seirian.* TO 'fixture'@'localhost'"; test "$(php8.3 "$T/guard.php")" = DENY
+          query=trial/melon_host/check_existing_delegation.sql
+          test "$(db -NB mysql < "$query")" = WRONG_DB
+          test "$(client seirian < "$query")" = NO_DIRECT_GRANTS_FOUND
+          db -e "GRANT CREATE USER ON *.* TO 'fixture'@'localhost'"; test "$(client seirian < "$query")" = NO_DIRECT_GRANTS_FOUND
+          db -e "GRANT SELECT,INSERT ON seirian.isegye_melon_trial_attempt TO 'fixture'@'localhost' WITH GRANT OPTION; GRANT SELECT,INSERT ON seirian.isegye_melon_trial_capture TO 'fixture'@'localhost' WITH GRANT OPTION"; test "$(client seirian < "$query")" = DIRECT_GRANTS_FOUND
           test "$(db -NB seirian -e 'SELECT (SELECT COUNT(*) FROM isegye_melon_trial_attempt)+(SELECT COUNT(*) FROM isegye_melon_trial_capture)')" = 0
-          echo 'Exact direct local grants accepted. Extra, partial and schema-wide grants rejected without writes.'
+          echo 'PASS: limited capture login, grant rejection, operator readiness, wrong DB, no writes.'
