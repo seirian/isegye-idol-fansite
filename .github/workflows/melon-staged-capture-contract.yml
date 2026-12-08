@@ -1,0 +1,46 @@
+name: Melon staged capture contract (no hosting access)
+on:
+  push:
+    branches: [trial/melon-inour-one-slot-20261208]
+    paths: ['trial/melon_host/stage_capture_gateway.py', '.github/workflows/melon-staged-capture-contract.yml']
+permissions: {contents: read, actions: read}
+jobs:
+  local:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 6
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with: {persist-credentials: false}
+      - name: Read only the pinned credential-free production gateway candidate
+        env: {GH_TOKEN: '${{ github.token }}'}
+        run: |
+          set -euo pipefail; cd "$RUNNER_TEMP"
+          gh api repos/seirian/isegye-idol-fansite/actions/artifacts/16164483227/zip > archive.zip
+          echo '824665e4bede115ec49b720ed61446bea035342a3c3a2fdf72df2482e44adb9a  archive.zip' | sha256sum -c -
+          unzip -p archive.zip production-candidate.tar.gz | tar -xz auth-bundle/Gateway.php
+      - name: Test generated scope check with real server grant output; reject broad privilege and partial grants
+        run: |
+          set -euo pipefail; umask 077; trap 'docker rm -f melon-grants >/dev/null 2>&1 || true' EXIT
+          sudo apt-get -qq update; sudo apt-get -qq install -y php8.3-cli php8.3-mysql
+          export T="$RUNNER_TEMP"; mkdir "$T/socket"; chmod 777 "$T/socket"
+          docker run -d --name melon-grants --network none -e MARIADB_ALLOW_EMPTY_ROOT_PASSWORD=1 -v "$T/socket:/sock" mariadb:10.6.22 --skip-networking --socket=/sock/db.sock
+          for i in $(seq 1 40); do if docker exec melon-grants sh -c 'test "$(cat /proc/1/comm)" = mariadbd && mariadb --socket=/sock/db.sock -uroot -e "SELECT 1"' >/dev/null 2>&1; then break; fi; sleep 1; done
+          db(){ docker exec -i melon-grants mariadb --socket=/sock/db.sock -uroot "$@"; }
+          db -e 'CREATE DATABASE seirian'; python trial/melon_host/shared_profile.py seirian "$T/schema"; db seirian < "$T/schema/install.sql"
+          db -e "CREATE USER 'fixture'@'localhost' IDENTIFIED BY 'disposable'; GRANT SELECT,INSERT ON seirian.isegye_melon_trial_attempt TO 'fixture'@'localhost'; GRANT SELECT,INSERT ON seirian.isegye_melon_trial_capture TO 'fixture'@'localhost';"
+          python trial/melon_host/stage_capture_gateway.py "$T/auth-bundle/Gateway.php" "$T/staged"; php8.3 -l "$T/staged/Gateway.php"; php8.3 -l "$T/staged/MelonCapture.php"
+          python - <<'PY'
+          import os,sys,pathlib
+          sys.path.insert(0,'trial/melon_host');from stage_capture_gateway import SCOPE
+          t=pathlib.Path(os.environ['T']); worker=(t/'staged/MelonCapture.php').read_text();assert worker.count(SCOPE)==1 and worker.index(SCOPE)<worker.index('INSERT INTO isegye_melon_trial_attempt')
+          (t/'guard.php').write_text('''<?php
+          function check($x,$msg){if(!$x)throw new DomainException($msg);}
+          $db=new PDO('mysql:unix_socket='.getenv('T').'/socket/db.sock;dbname=seirian','fixture','disposable',[PDO::ATTR_ERRMODE=>PDO::ERRMODE_EXCEPTION]);
+          try {'''+SCOPE+'''echo "ALLOW";}catch(DomainException $e){echo "DENY";}''')
+          PY
+          test "$(php8.3 "$T/guard.php")" = ALLOW
+          db -e "GRANT UPDATE ON seirian.isegye_melon_trial_capture TO 'fixture'@'localhost'"; test "$(php8.3 "$T/guard.php")" = DENY
+          db -e "REVOKE UPDATE ON seirian.isegye_melon_trial_capture FROM 'fixture'@'localhost'; REVOKE INSERT ON seirian.isegye_melon_trial_attempt FROM 'fixture'@'localhost'"; test "$(php8.3 "$T/guard.php")" = DENY
+          db -e "GRANT ALL ON seirian.* TO 'fixture'@'localhost'"; test "$(php8.3 "$T/guard.php")" = DENY
+          test "$(db -NB seirian -e 'SELECT (SELECT COUNT(*) FROM isegye_melon_trial_attempt)+(SELECT COUNT(*) FROM isegye_melon_trial_capture)')" = 0
+          echo 'Exact direct local grants accepted. Extra, partial and schema-wide grants rejected without writes.'
