@@ -1,0 +1,51 @@
+name: Melon one slot - isolated HTTPS PHP MariaDB 10.6.22
+on:
+  push:
+    branches: [trial/melon-inour-one-slot-20261208]
+    paths: ['.github/workflows/melon-host-one-slot-trial.yml', 'trial/melon_host/RUN_ONCE']
+permissions:
+  contents: read
+concurrency:
+  group: melon-inour-one-slot-isolated-trial
+  cancel-in-progress: false
+jobs:
+  live:
+    if: github.repository == 'seirian/isegye-idol-fansite' && vars.PRODUCTION_PAUSED != 'true' && vars.ISEGYE_ALBUMS_PAUSED != 'true'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 8
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with: {persist-credentials: false}
+      - name: Install isolated PHP CGI and independent parser
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y --no-install-recommends php8.3-cgi php8.3-mysql php8.3-curl php8.3-xml
+          python3 -m venv "$RUNNER_TEMP/melon-validation-venv"
+          "$RUNNER_TEMP/melon-validation-venv/bin/pip" -q install beautifulsoup4==4.14.3
+          php -l trial/melon_host/index.php
+      - name: Start disposable exact-version database without external network
+        run: |
+          mkdir -p "$RUNNER_TEMP/melon-validation/sock"
+          chmod 0777 "$RUNNER_TEMP/melon-validation/sock"
+          docker run -d --name melon-one-slot-db --network none -v "$RUNNER_TEMP/melon-validation/sock:/trial-sock" -e MARIADB_DATABASE=melon_trial -e MARIADB_ALLOW_EMPTY_ROOT_PASSWORD=1 mariadb:10.6.22 --socket=/trial-sock/mysql.sock --skip-networking
+          for i in $(seq 1 45); do
+            if docker exec melon-one-slot-db mariadb --socket=/trial-sock/mysql.sock -N -uroot melon_trial -e 'SELECT 1' && docker exec melon-one-slot-db sh -c 'test "$(cat /proc/1/comm)" = mariadbd'; then exit 0; fi
+            sleep 2
+          done
+          exit 1
+      - name: Fire one TLS request and identical replay, then compare immutable data via separate client
+        env:
+          TRIAL_PHP_CGI: /usr/bin/php-cgi8.3
+          TRIAL_TEMP: ${{ runner.temp }}/melon-validation
+        run: '"$RUNNER_TEMP/melon-validation-venv/bin/python" trial/melon_host/isolated_check.py'
+      - name: Save evidence even on partial failure (never upload credentials or raw HTML)
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: melon-one-slot-${{ github.run_id }}-${{ github.run_attempt }}
+          path: melon-trial-evidence/
+          retention-days: 14
+          if-no-files-found: warn
+      - name: Discard only this disposable database
+        if: always()
+        run: docker rm -f melon-one-slot-db >/dev/null 2>&1 || true
