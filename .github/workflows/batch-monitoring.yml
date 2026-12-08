@@ -38,7 +38,7 @@ jobs:
        (github.event.workflow_run.head_branch == 'main' &&
         github.event.workflow_run.head_repository.full_name == github.repository))
     runs-on: ubuntu-24.04
-    timeout-minutes: 15
+    timeout-minutes: 30
     environment:
       name: production
       url: https://isegye-idol.kr/ops/batches/
@@ -47,6 +47,8 @@ jobs:
       cancel-in-progress: false
       queue: max
     steps:
+      - name: Record monotonic start before collecting or writing
+        run: echo "MONITOR_JOB_START=$(python -c 'import time; print(int(time.monotonic()))')" >> "$GITHUB_ENV"
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
         with: {ref: main, persist-credentials: false}
       - name: Validate authoritative main completion; include failed and cancelled outcomes
@@ -92,6 +94,8 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           MONITOR_COMMIT: ${{ steps.source.outputs.commit }}
         run: test "$(gh api --method GET repos/seirian/isegye-idol-fansite/git/ref/heads/main --jq .object.sha)" = "$MONITOR_COMMIT"
+      - name: Require time for publication, rollback and lock release
+        run: python scripts/batch_monitor_writer_budget.py
       - name: Refresh private monitor snapshot only; preserve runtime and all data feeds
         env:
           MONITOR_COMMIT: ${{ steps.source.outputs.commit }}
