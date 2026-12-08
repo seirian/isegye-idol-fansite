@@ -1,0 +1,40 @@
+/* Sibling of #app: the first real render dismisses the intro, not a timer.
+   No runtime script, focus trap, extra route or external image service. */
+.archive-intro {
+  position: fixed; inset: 0; z-index: 200; display: grid; place-items: center;
+  box-sizing: border-box; padding: 20px; pointer-events: none; overflow: hidden;
+  color: #f6f4ff; text-align: center;
+  background: radial-gradient(ellipse at 50% 38%, #34304e, #1a192a 55%, #11121d);
+  opacity: 0; visibility: hidden;
+  transition: opacity 240ms ease-out, visibility 0s linear 240ms;
+}
+#app:empty + .archive-intro { opacity: 1; visibility: visible; transition: none; }
+.archive-intro__card { width: min(100%, 352px); display: grid; justify-items: center; }
+.archive-intro__print {
+  width: min(96%, 330px, 62vh); padding: 7px 7px 0; box-sizing: border-box;
+  border-radius: 9px; background: #f7f5ff; color: #322c47; transform: rotate(-2deg);
+  box-shadow: 0 14px 40px #08071155, 0 0 36px #c1acff21;
+}
+.archive-intro__art {
+  position: relative; display: grid; place-items: center; aspect-ratio: 16 / 9;
+  overflow: hidden; border-radius: 4px; color: #fff; font-size: 3rem;
+  background: linear-gradient(130deg, #8276b4, #d5bdda 60%, #99bfb6);
+}
+.archive-intro__art::after {
+  content: ''; position: absolute; inset: 0;
+  background: url('../assets/isegye-group-hero.webp') center / contain no-repeat;
+}
+.archive-intro__imprint { display: flex; justify-content: space-between; padding: 8px 3px; font: 600 9px/1.2 system-ui,sans-serif; letter-spacing: .16em; }
+.archive-intro__title { margin: 29px 0 0; font: 750 clamp(21px, 5.7vw, 30px)/1.35 system-ui,sans-serif; letter-spacing: -.055em; }
+.archive-intro__track { display: block; width: 88px; height: 3px; margin-top: 20px; background: #ffffff29; border-radius: 4px; overflow: hidden; }
+.archive-intro__track::after { content: ''; display: block; width: 46%; height: 100%; border-radius: inherit; background: #d7c7ff; transform: translateX(55%); }
+.archive-intro__label { margin-top: 9px; font: 500 12px/1.5 system-ui,sans-serif; letter-spacing: .08em; color: #d3cfdf; }
+@keyframes archive-print-in { from { opacity: .25; transform: translateY(7px) rotate(-3deg); } }
+@keyframes archive-scan { from { transform: translateX(-105%); } to { transform: translateX(225%); } }
+@media (prefers-reduced-motion: no-preference) {
+  #app:empty + .archive-intro .archive-intro__print { animation: archive-print-in 360ms ease-out both; }
+  #app:empty + .archive-intro .archive-intro__track::after { animation: archive-scan 1.35s ease-in-out infinite; }
+}
+@media (prefers-reduced-motion: reduce) { .archive-intro { transition: none; } }
+@media (scripting: none) { .archive-intro { display: none; } }
+@media (max-height: 360px) { .archive-intro__print { width: min(65%, 45vh); } .archive-intro__title { margin-top: 12px; } .archive-intro__track { margin-top: 8px; } }
