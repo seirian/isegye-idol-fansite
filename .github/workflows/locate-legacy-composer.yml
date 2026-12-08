@@ -1,0 +1,20 @@
+name: Trace music UI composition (no hosting)
+on:
+  push:
+    branches: [audit/melon-develop-music-backport-20261208]
+    paths: ['.github/workflows/locate-legacy-composer.yml']
+permissions: {contents: read}
+jobs:
+  trace:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 3
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with: {fetch-depth: 0, persist-credentials: false}
+      - name: Compare only helper inclusion and related source-gating changes
+        run: |
+          set -eu
+          d=33840c29e014f2ba3802481d974ab56953321b77
+          m=871b08af3d2d7e27f0b14e744b62a677131a970a
+          for sha in "$d" "$m"; do git grep -nE 'musicVideoBlocked|musicVideoLabel' "$sha" -- 'scripts/*.py' | cut -c 1-380 | head -45; done
+          git diff -U1 "$d" "$m" -- scripts | awk '/^diff --git/ {file=$0} /^[+-]/ && /musicVideoBlocked|musicVideoLabel/ { print file; print substr($0,1,450) }' | head -90
