@@ -1,0 +1,52 @@
+name: Develop music gate - isolated backport assessment
+on:
+  push:
+    branches: [audit/melon-develop-music-backport-20261208]
+    paths: [.github/workflows/melon-backport-audit.yml]
+permissions: {contents: read}
+jobs:
+  reproduce:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 8
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with: {persist-credentials: false, fetch-depth: 1}
+      - name: Replay only reviewed music changes against an isolated develop checkout
+        shell: bash
+        run: |
+          set -euo pipefail
+          BASE=aa084d1efb46bc4cca5de80c63effc58afea63b9
+          A=a4029b48253fd9b0a3c4e4a99c84da42b379409a
+          AP=c52362603e2563e8f3aceb8e55447795f59a3854
+          B=4723d0bdbe9f2c226246d81ba4b0ce12c6ce8314
+          BP=83dd3b556fe3cf294f0e72801c1b00d7af825cf0
+          MAIN=871b08af3d2d7e27f0b14e744b62a677131a970a
+          git fetch --no-tags --depth=1 origin "$BASE" "$A" "$AP" "$B" "$BP" "$MAIN"
+          mkdir "$RUNNER_TEMP/out"; git worktree add --detach "$RUNNER_TEMP/dev" "$BASE"; cd "$RUNNER_TEMP/dev"
+          python - "$AP" "$A" "$BP" "$B" "$MAIN" "$RUNNER_TEMP/out" <<'PY'
+          import json,subprocess as sp,sys,pathlib,shutil
+          ap,a,bp,b,main,out=sys.argv[1:];out=pathlib.Path(out);git=lambda *args,**kw:sp.run(['git',*args],check=True,stdout=sp.PIPE,**kw).stdout
+          one=['.github/workflows/ci.yml','catalog/video-ui.js','docs/MUSIC_SOURCE_AVAILABILITY.md','scripts/build_release_v04.py','scripts/check_music_video_sources.py','scripts/compose_music_source_availability.py','scripts/music_source_availability.py','scripts/music_video_sources.py','scripts/promote_albums.py','scripts/promote_review_2nd.py','scripts/verify_music_source_availability.py','site/music-source-availability.js','tests/music-source-availability.test.js','tests/test_music_source_availability.py','tests/music_sources_browser.py','tests/release_v04_browser.py']
+          two=['catalog/video-sources.json','catalog/video-sources.tsv','docs/MUSIC-VIDEO-AUDIT.md','docs/MUSIC_SOURCE_AVAILABILITY.md','scripts/build_release_v04.py','scripts/music_source_availability.py','tests/music_sources_browser.py','tests/release_v04_browser.py','tests/test_home_release.py','tests/test_live_release.py','tests/test_music_source_availability.py','tests/test_music_sources.py']
+          conflicts=[]
+          for start,end,files in [(ap,a,one),(bp,b,two)]:
+              for name in files:
+                  if any(c['file']==name for c in conflicts):continue
+                  patch=git('diff','--binary',start,end,'--',name)
+                  if not patch:continue
+                  res=sp.run(['git','apply','--3way','--index','-'],input=patch,stdout=sp.PIPE,stderr=sp.PIPE)
+                  if res.returncode:conflicts.append({'file':name,'from':end,'error':res.stderr.decode()[:512]})
+          diff=git('diff','--cached','--name-only','--diff-filter=AM').decode().splitlines();blobs=[]
+          for name in diff:
+              f=pathlib.Path(name);current=git('rev-parse',':'+name).decode().strip();m=sp.run(['git','rev-parse',main+':'+name],capture_output=True,text=True)
+              blobs.append({'path':name,'sha':current,'sameAsMain':m.returncode==0 and current==m.stdout.strip()}); dest=out/'source'/name;dest.parent.mkdir(parents=True,exist_ok=True);shutil.copyfile(f,dest)
+          doc={'readOnly':True,'base':'aa084d1efb46bc4cca5de80c63effc58afea63b9','conflicts':conflicts,'files':blobs};(out/'assessment.json').write_text(json.dumps(doc,indent=2));print(json.dumps(doc));(out/'review.patch').write_bytes(git('diff','--cached','--binary','--diff-filter=AM'))
+          if conflicts:sys.exit(1)
+          PY
+      - if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: develop-music-backport-${{ github.run_id }}
+          path: ${{ runner.temp }}/out/
+          include-hidden-files: true
+          retention-days: 7
