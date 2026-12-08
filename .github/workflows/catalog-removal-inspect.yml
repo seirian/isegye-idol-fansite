@@ -1,4 +1,4 @@
-name: Prepare reviewed catalog edit (scratch branch only)
+name: Prepare catalog removal (temporary)
 on:
   push:
     branches: [scratch/catalog-removal-20261208]
@@ -7,8 +7,7 @@ permissions: {}
 jobs:
   prepare-topic:
     if: github.repository == 'seirian/isegye-idol-fansite' && github.ref == 'refs/heads/scratch/catalog-removal-20261208' && github.actor == 'seirian'
-    permissions:
-      contents: write
+    permissions: {contents: write}
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     steps:
@@ -16,53 +15,45 @@ jobs:
         with:
           ref: 83dd3b556fe3cf294f0e72801c1b00d7af825cf0
           persist-credentials: false
-      - name: Prepare only the requested removal from the exact reviewed baseline
+      - name: Remove only the requested video and update exact contracts
         run: |
           python - <<'PY'
-          import hashlib, json, sys
+          import json,sys
           from pathlib import Path
           sys.path.insert(0,'scripts')
           from music_video_sources import selections
           from music_source_availability import selection_digest, REVIEWED_SELECTION_SHA256
-          config, orig=selections(); sid='cover-DPEtmqvaKqY'; vid='1gyP90SDsNc'
-          assert selection_digest(config,orig)==REVIEWED_SELECTION_SHA256
-          assert config['channels']['c19']=={'name':'도봉순','url':'https://www.youtube.com/@DoBongSoon_Official','role':'fan'}
-          assert [k for k,v in orig.items() if v['channelKey']=='c19']==[sid]
-          assert orig[sid]=={'videoId':vid,'kind':'fan_backup','channelKey':'c19'}
-          def edit(name,*patches):
-              path=Path(name); text=path.read_text()
-              for before,after in patches:
-                  assert before in text, (name,before)
-                  text=text.replace(before,after)
-              path.write_text(text)
+          config,old=selections(); sid='cover-DPEtmqvaKqY'; vid='1gyP90SDsNc'
+          assert selection_digest(config,old)==REVIEWED_SELECTION_SHA256 and config['channels']['c19']=={'name':'도봉순','url':'https://www.youtube.com/@DoBongSoon_Official','role':'fan'}
+          assert [(k,v['videoId'],v['kind']) for k,v in old.items() if v['channelKey']=='c19']==[(sid,vid,'fan_backup')]
+          def edit(name,*pairs):
+              p=Path(name); s=p.read_text()
+              for a,b in pairs:
+                  assert a in s, (name,a)
+                  s=s.replace(a,b)
+              p.write_text(s)
           del config['channels']['c19']; config['notes'][sid]='현재 연결된 영상이 없습니다.'
           Path('catalog/video-sources.json').write_text(json.dumps(config,ensure_ascii=False,separators=(',',':'))+'\n')
           edit('catalog/video-sources.tsv',(f'{sid}\t{vid}\tfan_backup\tc19',f'{sid}\t-\tunavailable\t-'))
-          updated, rows=selections(); assert orig.keys()==rows.keys() and [k for k in rows if rows[k]!=orig[k]]==[sid]
-          assert sum(bool(x['videoId']) for x in rows.values())==150
-          edit('scripts/music_source_availability.py',(REVIEWED_SELECTION_SHA256,selection_digest(updated,rows)))
+          config,rows=selections(); assert rows.keys()==old.keys() and [k for k in rows if rows[k]!=old[k]]==[sid]
+          assert len(rows)==154 and sum(bool(r['videoId']) for r in rows.values())==150
+          edit('scripts/music_source_availability.py',(REVIEWED_SELECTION_SHA256,selection_digest(config,rows)))
           edit('scripts/build_release_v04.py',("music.get('selected') != 151","music.get('selected') != 150"),("music.get('linked') != 151","music.get('linked') != 150"))
-          edit('tests/test_music_sources.py',('151_selected_and_three_unresolved','150_selected_and_four_unresolved'),("['linked'],151","['linked'],150"),("['unavailable'],3","['unavailable'],4"),(' def test_selected_links_match_ids(self):', ''' def test_removed_backup_is_not_selected_or_exposed(self):
-           song=self.by['cover-DPEtmqvaKqY']; self.assertEqual(song['originalVideoId'],'DPEtmqvaKqY')
-           self.assertEqual(song['videoSource']['kind'],'unavailable'); self.assertNotIn('url',song); self.assertNotIn('videoId',song)
-           self.assertNotIn('c19',self.config['channels']); self.assertNotIn('1gyP90SDsNc',json.dumps(self.music))
-           self.assertFalse(any('dobongsoon' in c['url'].lower() for c in self.config['channels'].values()))
-           self.assertEqual(len(self.music['songs']),154)
-           def_placeholder'''.replace(' def_placeholder','def test_selected_links_match_ids(self):')))
+          extra=[' def test_removed_backup_stays_unlinked(self):',"  song=self.by['cover-DPEtmqvaKqY']","  self.assertEqual(song['videoSource']['kind'],'unavailable')","  self.assertEqual(song['originalVideoId'],'DPEtmqvaKqY')","  self.assertNotIn('videoId',song); self.assertNotIn('url',song)","  self.assertNotIn('c19',self.config['channels'])","  self.assertNotIn('1gyP90SDsNc',json.dumps(self.music))","  self.assertFalse(any('dobongsoon' in c['url'].lower() for c in self.config['channels'].values()))"]
+          edit('tests/test_music_sources.py',('151_selected_and_three_unresolved','150_selected_and_four_unresolved'),("['linked'],151","['linked'],150"),("['unavailable'],3","['unavailable'],4"),(' def test_selected_links_match_ids(self):','\n'.join(extra+[' def test_selected_links_match_ids(self):'])))
           edit('tests/test_batch_watchdog_music_evidence.py',('(72, 151, 79)','(71, 150, 79)'))
           edit('tests/test_music_source_availability.py',("('partial', 150, 1, 1)","('partial', 149, 1, 1)"),("len(report['unresolved']), 3","len(report['unresolved']), 4"),('79_records_and_72_links','79_records_and_71_links'),('(72, 79,','(71, 79,'),("for song in music['songs']), 72)","for song in music['songs']), 71)"),("== 'unavailable' for song in music['songs']), 3)","== 'unavailable' for song in music['songs']), 4)"),("['linked'], 150)","['linked'], 149)"),("['selected'], 151)","['selected'], 150)"))
-          for name in ['tests/test_home_release.py','tests/test_live_release.py','tests/release_v04_browser.py','tests/music_sources_browser.py']:
-              edit(name,('151','150'))
+          for p in ['tests/test_home_release.py','tests/test_live_release.py','tests/release_v04_browser.py','tests/music_sources_browser.py']: edit(p,('151','150'))
           edit('tests/music_sources_browser.py',("'cover-7E_cZ9eU3ZE','cover-q8iiUYJsOUM'):","'cover-7E_cZ9eU3ZE','cover-q8iiUYJsOUM','cover-DPEtmqvaKqY'):"))
           edit('docs/MUSIC-VIDEO-AUDIT.md',('등록된151개','등록된 150개'))
           with Path('docs/MUSIC-VIDEO-AUDIT.md').open('a') as f: f.write('\n2026-12-08: 도봉순 채널의 팬서비스 복원 영상 연결을 제거했습니다. 곡 154개는 유지하며, 선택 영상은 150개, 영상 미연결 곡은 4개입니다.\n')
-          edit('docs/MUSIC_SOURCE_AVAILABILITY.md',('`passed=151`','`passed=150`'),('모든 151개 선택에 대한 중복 없는 검사와 기존 미연결 3곡 유지.','모든 150개 선택에 대한 중복 없는 검사와 미연결 4곡 유지.'))
+          edit('docs/MUSIC_SOURCE_AVAILABILITY.md',('`passed=151`','`passed=150`'),('`passed=72`','`passed=71`'),('기존 미연결 3곡','미연결 4곡'),('모든 151개 선택','모든 150개 선택'))
           PY
           git diff --check
           python -m py_compile tests/test_music_sources.py
           python -m pip -q install tinycss2==1.4.0 beautifulsoup4==4.14.3 pillow==11.3.0 PyYAML==6.0.3
           for f in test_music_sources.py test_music_source_availability.py test_batch_watchdog_music_evidence.py test_home_release.py test_live_release.py; do python -m unittest discover -s tests -p "$f"; done
-      - name: Push reviewed changes to a new topic branch only (never main or develop)
+      - name: Push new topic branch only
         env:
           TOPIC_TOKEN: ${{ github.token }}
         run: |
