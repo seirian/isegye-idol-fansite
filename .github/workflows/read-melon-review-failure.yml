@@ -9,19 +9,15 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 3
     steps:
-      - name: Read only the end of the affected test step
+      - name: Read the failure from the existing nonproduction test log
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
           set -euo pipefail
-          gh api repos/seirian/isegye-idol-fansite/actions/runs/48046154409/logs > "$RUNNER_TEMP/log.zip"
+          gh api repos/seirian/isegye-idol-fansite/actions/jobs/147407748174/logs > "$RUNNER_TEMP/job.txt"
           python - <<'PY'
-          import zipfile, os, re
-          with zipfile.ZipFile(os.environ['RUNNER_TEMP']+'/log.zip') as z:
-              hit=[n for n in z.namelist() if 'compose and verify the approved playground' in n.lower() and n.endswith('.txt')];assert len(hit)==1,hit
-              lines=z.read(hit[0]).decode('utf8','replace').splitlines()
-              text='\n'.join(lines[-55:]);text=re.sub(r'\x1b\[[0-9;]*m','',text)
-              open('gate-tail.txt','w').write(text[-15000:])
+          import os,re
+          t=open(os.environ['RUNNER_TEMP']+'/job.txt',encoding='utf-8-sig').read().splitlines()
+          at=max(i for i,s in enumerate(t) if '##[error]Process completed' in s)
+          text='\n'.join(s[:500] for s in t[max(0,at-35):at+1]); print(text[-8000:])
           PY
-      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
-        with: {name: failed-step, path: gate-tail.txt, retention-days: 2}
