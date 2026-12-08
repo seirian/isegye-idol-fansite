@@ -10,7 +10,7 @@ from build_batch_monitor_host import patched as current_gateway
 PATH = '/ops/melon-trial/runtime_check.php'
 ANCHOR = "        if ($path === '/auth/google') {"
 MARKER = '// ISEGYE-ONE-SLOT-WEB-PREFLIGHT'
-PROBE_BLOB = '69b6941cc9a54075e8b456c095b02354f541c6cf'
+PROBE_BLOB = '927928a42bdbdedbe998857f557097b11a785398'
 
 
 def compose(source, probe):
