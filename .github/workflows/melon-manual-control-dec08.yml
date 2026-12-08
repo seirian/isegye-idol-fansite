@@ -1,0 +1,76 @@
+name: Melon 2026-12-08 20 KST operator-assisted control (not hosting)
+on:
+  push:
+    branches: [trial/melon-inour-one-slot-20261208]
+    paths: ['.github/workflows/melon-manual-control-dec08.yml']
+permissions: {contents: read}
+jobs:
+  verify:
+    if: github.run_attempt == 1 && vars.PRODUCTION_PAUSED != 'true' && vars.ISEGYE_ALBUMS_PAUSED != 'true'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with: {persist-credentials: false}
+      - name: Fetch the specified source hour once; store no playback material or credentials
+        run: |
+          set -euo pipefail; umask 077
+          python -m venv "$RUNNER_TEMP/verify"
+          "$RUNNER_TEMP/verify/bin/pip" -q install beautifulsoup4==4.14.3 cryptography==46.0.3
+          mkdir -m 700 "$RUNNER_TEMP/evidence"
+          "$RUNNER_TEMP/verify/bin/python" - <<'PY'
+          import os,sys,pathlib,json,time,subprocess,hashlib
+          from datetime import datetime,timezone
+          sys.path.insert(0,'trial/melon_host');import operator_import as oi
+          d=pathlib.Path(os.environ['RUNNER_TEMP'])/'evidence';slot=datetime(2026,12,8,11,tzinfo=timezone.utc);m={'slotUtc':slot.isoformat(),'charts':{},'origin':'GitHub hosted runner, NOT Inour web PHP','run':os.environ['GITHUB_RUN_ID']}
+          assert slot.timestamp()<=time.time()<slot.timestamp()+3480,'not the single authorized hour'
+          for kind,url in oi.URL.items():
+              dest=d/(kind+'.html');subprocess.run(['curl','-q','--proto','=https','--silent','--show-error','--fail','--max-time','18','--connect-timeout','5','--max-filesize','4000000','--user-agent','Mozilla/5.0 (compatible; ISEGYE-Archive-Review/1.1)','-o',str(dest),'-w','%{http_code}',url],capture_output=True,check=True).check_returncode();m['charts'][kind]={'source':url,'sourceSha256':oi.sha(dest.read_bytes())}
+          assert time.time()<slot.timestamp()+3600; m['capturedAtUtc']=datetime.now(timezone.utc).isoformat();(d/'manifest.json').write_text(json.dumps(m))
+          s,data=oi.validated(d);(d/'one-slot.sql').write_text(oi.render(s,data));m['importSqlSha256']=oi.sha((d/'one-slot.sql').read_bytes());m['slotEpoch']=s
+          for k,(raw,ranks) in data.items(): m['charts'][k].update(rawBytes=len(raw),ranksSha256=oi.sha(ranks),rows=len(json.loads(ranks)))
+          (d/'control.json').write_text(json.dumps(m,indent=2)+'\n')
+          PY
+      - name: Import twice into an isolated exact-version DB and compare complete stored evidence
+        run: |
+          set -euo pipefail; umask 077; export D="$RUNNER_TEMP/evidence"; trap 'docker rm -f melon-control >/dev/null 2>&1 || true' EXIT
+          docker run -d --network none --name melon-control -e MARIADB_DATABASE=seirian -e MARIADB_ALLOW_EMPTY_ROOT_PASSWORD=1 mariadb:10.6.22 --skip-networking
+          for i in $(seq 1 45); do if docker exec melon-control mariadb -uroot seirian -e 'SELECT 1' && docker exec melon-control sh -c 'test "$(cat /proc/1/comm)" = mariadbd'; then break;fi;sleep 2;done
+          python trial/melon_host/shared_profile.py seirian "$RUNNER_TEMP/schema"
+          docker exec -i melon-control mariadb -uroot seirian < "$RUNNER_TEMP/schema/install.sql" >/dev/null
+          "$RUNNER_TEMP/verify/bin/python" - <<'PY'
+          import sys,os,pathlib,json,subprocess
+          d=pathlib.Path(os.environ['D']);m=json.loads((d/'control.json').read_text());script=(d/'one-slot.sql').read_bytes()
+          def run(q):return subprocess.run(['docker','exec','-i','melon-control','mariadb','--batch','--skip-column-names','-uroot','seirian'],input=q,check=True,capture_output=True).stdout
+          inspect=b'SELECT chart,slot_utc,source_sha,ranks_sha,SHA2(source_bytes,256),SHA2(ranks_bytes,256),stored_utc,JSON_LENGTH(CONVERT(ranks_bytes USING utf8mb4)) FROM isegye_melon_trial_capture ORDER BY chart;';attempts=b'SELECT chart,slot_utc,started_utc FROM isegye_melon_trial_attempt ORDER BY chart;'
+          assert b'\tsaved\toperator_assisted' in run(script);a=run(inspect);b=run(attempts);assert b'\talready_saved\toperator_assisted' in run(script);assert a==run(inspect) and b==run(attempts);assert len(a.splitlines())==len(b.splitlines())==2
+          for line in a.decode().splitlines():
+              kind,slot,s,r,s2,r2,stored,n=line.split('\t');chart=m['charts'][kind];assert int(slot)==m['slotEpoch'] and s==s2==chart['sourceSha256'] and r==r2==chart['ranksSha256'] and int(n)==100
+          m.update(validationDatabase='disposable MariaDB 10.6.22, NOT hosting',firstImport='saved',secondImport='already_saved',rowCountsUnchanged=True,storedTimestampsUnchanged=True,hostingDatabaseVerified=False,scheduledDeliveryVerified=False)
+          (d/'control.json').write_text(json.dumps(m,indent=2)+'\n')
+          PY
+      - name: Seal SQL for private transfer; only encrypted bytes leave this runner
+        run: |
+          set -euo pipefail; umask 077; mkdir sealed
+          "$RUNNER_TEMP/verify/bin/python" - <<'PY'
+          from cryptography.hazmat.primitives import serialization,hashes
+          from cryptography.hazmat.primitives.asymmetric import padding
+          from cryptography.hazmat.primitives.ciphers.aead import AESGCM
+          import os,io,zipfile,pathlib
+          key=serialization.load_pem_public_key(b'''-----BEGIN PUBLIC KEY-----
+          MIIBojANBgkqhkiG9w0BAQEFAAOCAY8AMIIBigKCAYEA6X899IBGohCPq483a+Gv
+          5mSI+ooO1837uUxPqRASuiuLmOvzqR24nDGTS0IKugwb5E7YZa5aGvvREfGAZHhs
+          aDEil4QjghYeEmOkBPN5QMt8zioZ1THi/4PONXn1OaroDd81dCdPc+aI0F8mAeLl
+          XgqGnsGRyx71WUiQlkNC99ZgjDJct5++3oTy4JyGSGKyfOc68Qgo9svSPwVPecI+
+          m1vpkGUHyO3Xnr3f3yffNfH6penekqnp28X60DvZcJswR5pTVUbhegTVBL7asGbB
+          jBljbt7Qa2KuVtQt6RohA95n9w76uZH3gVtMG9ahUumvT+pZ3c2jisnATcMLAfMC
+          1lX057uye6zTPeFt9eW+gOH6hDSUf1lcqv2kFNuFGI+blFIxrNL6xv+NKEFGcjOz
+          fQ5yAGto+Cgdca8CFYUpYLIFuC4b9hoxOR24raOOcImLxQTRUru4d+eZoUCuvJaP
+          IQllD1Mk0ih//RlRmp12SNqunFz4b5Ro6t3p3c3vWeSJAgMBAAE=
+          -----END PUBLIC KEY-----'''); k=os.urandom(32);nonce=os.urandom(12);aad=b'isegye-operator-control-20261208T1100Z-v1';buf=io.BytesIO();d=pathlib.Path(os.environ['RUNNER_TEMP'])/'evidence'
+          with zipfile.ZipFile(buf,'w',zipfile.ZIP_DEFLATED) as z:
+              for n in ['one-slot.sql','control.json']:z.write(d/n,n)
+          enc=key.encrypt(k,padding.OAEP(mgf=padding.MGF1(hashes.SHA256()),algorithm=hashes.SHA256(),label=aad));pathlib.Path('sealed/control.enc').write_bytes(enc+nonce+AESGCM(k).encrypt(nonce,buf.getvalue(),aad))
+          PY
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with: {name: encrypted-operator-control, path: sealed/control.enc, retention-days: 1, if-no-files-found: error}
