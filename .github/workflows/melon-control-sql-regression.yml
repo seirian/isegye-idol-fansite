@@ -1,0 +1,33 @@
+name: Operator SQL import contract (disposable local DB)
+on:
+  push:
+    branches: [trial/melon-inour-one-slot-20261208]
+    paths: ['trial/melon_host/one_click_control.py','.github/workflows/melon-control-sql-regression.yml']
+permissions: {contents: read}
+jobs:
+  verify:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with: {persist-credentials: false}
+      - name: Run a two-import SQL file in a single connection; verify failures preserve prior evidence
+        run: |
+          set -euo pipefail; umask 077; trap 'docker rm -f control-sql >/dev/null 2>&1 || true' EXIT
+          python -m venv "$RUNNER_TEMP/v"; "$RUNNER_TEMP/v/bin/pip" -q install beautifulsoup4==4.14.3
+          docker run -d --network none --name control-sql -e MARIADB_DATABASE=seirian -e MARIADB_ALLOW_EMPTY_ROOT_PASSWORD=1 mariadb:10.6.22 --skip-networking
+          for i in $(seq 1 45); do if docker exec control-sql mariadb -uroot seirian -e 'SELECT 1' && docker exec control-sql sh -c 'test "$(cat /proc/1/comm)" = mariadbd'; then break;fi;sleep 2;done
+          python trial/melon_host/shared_profile.py seirian "$RUNNER_TEMP/schema"; docker exec -i control-sql mariadb -uroot seirian < "$RUNNER_TEMP/schema/install.sql"
+          "$RUNNER_TEMP/v/bin/python" - <<'PY'
+          import os,sys,subprocess,json
+          sys.path.insert(0,'trial/melon_host');import operator_import as oi;from one_click_control import package
+          data={k:(b'fixture original'+k.encode(),json.dumps([[str(1000+i),i] for i in range(1,101)],separators=(',',':')).encode()) for k in oi.URL};q=package(1796727600,data)
+          def run(q,db='seirian',ok=True):
+              a=subprocess.run(['docker','exec','-i','control-sql','mariadb','-uroot','--batch','--skip-column-names',db],input=q,text=True,capture_output=True);assert (a.returncode==0)==ok,a.stderr[:300];return a.stdout
+          run('CREATE TABLE unrelated(id INT PRIMARY KEY, marker VARCHAR(16)) ENGINE=InnoDB; INSERT INTO unrelated VALUES(1,\'preserve\');');run(q,db='mysql',ok=False)
+          out=run(q);assert out.splitlines()[-1].endswith('\tsaved\talready_saved\tPASS'); dump='SELECT a.chart,a.started_utc,c.stored_utc,c.source_sha,c.ranks_sha FROM isegye_melon_trial_attempt a JOIN isegye_melon_trial_capture c USING(slot_utc,chart) ORDER BY chart;'; before=run(dump)
+          assert run(q).splitlines()[-1].endswith('\talready_saved\talready_saved\tPASS') and run(dump)==before
+          other=dict(data);other['melon_hot100']=(b'different raw',data['melon_hot100'][1]);run(package(1796727600,other),ok=False);assert run(dump)==before
+          run("DELETE FROM isegye_melon_trial_capture WHERE chart='melon_top100';");partial=run(dump);run(q,ok=False);assert run(dump)==partial and run('SELECT marker FROM unrelated;').strip()=='preserve'
+          print('PASS: single import, same file replay, unchanged timestamps, mismatch, partial state, wrong DB and unrelated data preservation. Local database only.')
+          PY
