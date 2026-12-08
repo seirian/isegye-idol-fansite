@@ -46,6 +46,7 @@ final class Melon72h {
         $now=time();$current=intdiv($now,3600)*3600;if($current<self::START||$current>=self::END)return;
         $parent=$root.self::DIR;$dir=$parent.'/'.$current;$action=$_SERVER['HTTP_X_MELON_ACTION']??'';if(!in_array($action,['writable','capture'],true))return;
         try{if(realpath($parent)!==$parent||is_link($parent)||!is_dir($parent)||(fileperms($parent)&0777)!==0700||realpath($dir)!==$dir||is_link($dir)||!is_dir($dir)||(fileperms($dir)&0777)!==0700)return;
+            if(self::read($parent.'/.owner',64)!=="melon-72h-dec10-v1\n"||self::read($parent.'/.htaccess',64)!=="Require all denied\n"||self::read($dir.'/.htaccess',64)!=="Require all denied\n")return;
             $grant=self::read($dir.'/grant',128);if(!preg_match('/\A([0-9]{10}) ([0-9]{10}) ([a-f0-9]{64})\n\z/D',$grant,$m)||!hash_equals($m[3],hash('sha256',$k[1])))return;
             $slot=(int)$m[1];$exp=(int)$m[2];$hour=(int)gmdate('G',$slot+32400);if($slot!==$current||$now<$slot+720||$now>=$slot+3600||$now>=$exp||$exp>$now+600)return;
         }catch(\Throwable){return;}

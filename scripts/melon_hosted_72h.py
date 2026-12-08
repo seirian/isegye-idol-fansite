@@ -80,6 +80,8 @@ def exercise(r,slot,report):
             report['receivedKst'+str(i+1)]=stamp(time.time())
             if code!=200:
                 report['chartErrors']={c:(obj.get(c,{}) or {}).get('error','not_reported') for c in charts(slot)}
+                report['partialResponseStates']={c:{k:obj[c][k] for k in ('state','rows','sourceSha256','ranksSha256') if k in obj[c]} for c in charts(slot) if isinstance(obj.get(c),dict)}
+                persist(report)
                 raise ValueError('capture_not_verified')
             fp=verify(r,folder,slot,obj,expected);report['charts'+str(i+1)]={c:obj[c] for c in charts(slot)}
             if i==0:before=fp;report['fileFingerprints']=fp
@@ -93,17 +95,30 @@ def exercise(r,slot,report):
         require(r.info(gp) is None,'grant_not_removed');denial(key);report['revoked']=True
 
 def protected(r):
-    names=('.schedule-feed/current.json','.music-feed/current.json','.history-feed/current.json',
+    names=('.albums-feed/current.json','.batch-monitoring/active.json','.schedule-feed/current.json','.music-feed/current.json','.history-feed/current.json',
            '.playground-bank/current.json','.review-1st/active.json','.review-2nd/active.json',
            '.review-albums/active.json','.review-fanmade/active.json','.review-playground/active.json')
-    result=r.snapshot()
+    result={'sharedHashes':r.snapshot(),'sharedMtimes':{p:(r.info(p).st_mtime if r.info(p) is not None else None) for p in d.PROTECTED}}
     for name in names:
         p=d.ROOT+'/'+name;info=r.info(p)
         result[p]=None if info is None else (SHA(r.read(p)),info.st_mtime)
+    # The previous approved single-slot evidence must not be adopted or modified.
+    previous=d.ROOT+'/.melon-capture-dec08-v1'
+    r.directory(previous)
+    require(r.info(previous+'/grant') is None,'prior_trial_grant_present')
+    rows={}
+    for c in ('top','hot'):
+        for ext in ('attempt','raw','ranks','receipt'):
+            name=c+'.'+ext
+            raw,mtime=read_private(r,previous,name)
+            rows[name]=(SHA(raw),len(raw),mtime)
+    result['previousTrial']=rows
     return result
+
 def main(report):
     env=os.environ;sha=env['GITHUB_SHA'];p=plan();slot=p['slot']
     require(env.get('GITHUB_JOB')=='capture' and str(slot)==env.get('TARGET_SLOT'),'wrong_slot')
+    report['planRegisteredKst']=env['PLAN_REGISTERED_KST']
     report.update({k:v for k,v in p.items() if k not in ('status','expected')});report['executingKst']=stamp(time.time());persist(report)
     pw=env.pop('ISEGYE_SFTP_PASSWORD');require(pw,'no_transport')
     with connection(pw) as r:

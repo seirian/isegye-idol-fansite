@@ -25,7 +25,7 @@ jobs:
     if: github.event_name == 'schedule' && github.repository == 'seirian/isegye-idol-fansite' && github.ref == 'refs/heads/main' && github.run_attempt == 1 && vars.PRODUCTION_PAUSED != 'true' && vars.ISEGYE_ALBUMS_PAUSED != 'true'
     runs-on: ubuntu-24.04
     timeout-minutes: 5
-    outputs: {slot: '${{ steps.register.outputs.slot }}'}
+    outputs: {slot: '${{ steps.register.outputs.slot }}', registered: '${{ steps.register.outputs.registered }}'}
     steps:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
         with: {persist-credentials: false}
@@ -40,7 +40,7 @@ jobs:
         with: {name: 'melon-72h-plan-${{ github.run_id }}', path: melon-72h-plan.json, retention-days: 30, if-no-files-found: warn}
   capture:
     needs: plan
-    if: needs.plan.result == 'success' && github.run_attempt == 1 && vars.PRODUCTION_PAUSED != 'true' && vars.ISEGYE_ALBUMS_PAUSED != 'true'
+    if: needs.plan.result == 'success' && needs.plan.outputs.slot != '' && github.run_attempt == 1 && vars.PRODUCTION_PAUSED != 'true' && vars.ISEGYE_ALBUMS_PAUSED != 'true'
     concurrency: {group: isegye-inour-production, cancel-in-progress: false, queue: max}
     environment: production
     runs-on: ubuntu-24.04
@@ -57,6 +57,7 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           ISEGYE_SFTP_PASSWORD: ${{ secrets.ISEGYE_SFTP_PASSWORD }}
           TARGET_SLOT: ${{ needs.plan.outputs.slot }}
+          PLAN_REGISTERED_KST: ${{ needs.plan.outputs.registered }}
           PRODUCTION_PAUSED: ${{ vars.PRODUCTION_PAUSED }}
           ISEGYE_ALBUMS_PAUSED: ${{ vars.ISEGYE_ALBUMS_PAUSED }}
         run: /tmp/slot-tools/bin/python scripts/melon_hosted_72h.py
