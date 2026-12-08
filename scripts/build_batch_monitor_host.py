@@ -51,7 +51,11 @@ def patched(source):
     original = readonly_patched(source)
     if original.count(LEGACY_HOOK) != 1:
         raise ValueError('Read-only monitor anchor changed')
-    return original.replace(LEGACY_HOOK, MANUAL_HOOK+LEGACY_HOOK, 1)
+    result = original.replace(LEGACY_HOOK, MANUAL_HOOK+LEGACY_HOOK, 1)
+    probe = (ROOT/'monitoring/melon_preflight_hook.php.inc').read_text()
+    if result.count(ANCHOR) != 1 or 'ISEGYE-MELON-WEB-PREFLIGHT' in result or 'Visibility::administratorOnly(' not in result[:result.index(ANCHOR)]:
+        raise ValueError('Preflight must follow existing access checks')
+    return result.replace(ANCHOR, probe+ANCHOR, 1)
 
 
 def main():
@@ -61,8 +65,7 @@ def main():
     (out/'BatchMonitor.php').write_bytes((ROOT/'monitoring/BatchMonitor.php').read_bytes())
     for name in ('BatchManual.php','manual.js','manual.css'):
         (out/name).write_bytes((ROOT/'monitoring'/name).read_bytes())
-    files = {p.relative_to(out).as_posix():hashlib.sha256(p.read_bytes()).hexdigest()
-             for p in sorted(out.rglob('*')) if p.is_file() and p.name != 'manifest.json'}
+    files = {p.relative_to(out).as_posix():hashlib.sha256(p.read_bytes()).hexdigest() for p in sorted(out.rglob('*')) if p.is_file() and p.name != 'manifest.json'}
     runtime = 'g'+hashlib.sha256(json.dumps(files, sort_keys=True).encode()).hexdigest()[:12]
     (out/'manifest.json').write_text(json.dumps({'runtime':runtime,'files':files,'active':False,'personalDataIncluded':False},indent=2)+'\n')
     dist = ROOT/'monitoring-dist'
