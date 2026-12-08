@@ -12,7 +12,15 @@ from enhance_catalog import load_music
 class MusicSourcesTests(unittest.TestCase):
  def setUp(self):self.config,self.rows=selections();self.music=load_music();self.by={s['id']:s for s in self.music['songs']}
  def test_all_154_reviewed(self):self.assertEqual(len(self.rows),154);self.assertEqual(len(self.music['songs']),154)
- def test_151_selected_and_three_unresolved(self):self.assertEqual(self.music['videoAudit']['linked'],151);self.assertEqual(self.music['videoAudit']['kinds']['unavailable'],3)
+ def test_150_selected_and_four_unresolved(self):self.assertEqual(self.music['videoAudit']['linked'],150);self.assertEqual(self.music['videoAudit']['kinds']['unavailable'],4)
+ def test_removed_backup_stays_unlinked(self):
+  song=self.by['cover-DPEtmqvaKqY']
+  self.assertEqual(song['videoSource']['kind'],'unavailable')
+  self.assertEqual(song['originalVideoId'],'DPEtmqvaKqY')
+  self.assertNotIn('videoId',song); self.assertNotIn('url',song)
+  self.assertNotIn('c19',self.config['channels'])
+  self.assertNotIn('1gyP90SDsNc',json.dumps(self.music))
+  self.assertFalse(any('dobongsoon' in c['url'].lower() for c in self.config['channels'].values()))
  def test_selected_links_match_ids(self):
   for s in self.music['songs']:
    if s.get('videoId'):self.assertEqual(s['url'],'https://www.youtube.com/watch?v='+s['videoId'])

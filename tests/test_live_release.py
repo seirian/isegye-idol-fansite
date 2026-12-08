@@ -7,7 +7,7 @@ import build_release_v04 as r
 class LiveReleaseTests(unittest.TestCase):
     def fixture(self):
         a=json.loads((ROOT/'review/live-release.json').read_text())
-        m={'commit':'a'*40,'verifiedPortraitCount':6,'profileSource':'Genie Music','groupHero':{'sha256':a['groupImageSha256']},'live':{'members':6,'failureMeansOffline':False},'catalog':{'songs':154,'channels':21},'musicVideoAudit':{'linked':151},'visualHistory':{'historyItems':55,'navigationCount':7}}
+        m={'commit':'a'*40,'verifiedPortraitCount':6,'profileSource':'Genie Music','groupHero':{'sha256':a['groupImageSha256']},'live':{'members':6,'failureMeansOffline':False},'catalog':{'songs':154,'channels':21},'musicVideoAudit':{'linked':150},'visualHistory':{'historyItems':55,'navigationCount':7}}
         return m,a
     def test_approved_features(self):r.validate(*self.fixture())
     def test_missing_catalog_rejected(self):
