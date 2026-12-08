@@ -11,7 +11,7 @@ $now = time();
 if (($_SERVER['HTTPS'] ?? '') !== 'on' || ($_SERVER['REQUEST_METHOD'] ?? '') !== 'POST'
     || ($_SERVER['QUERY_STRING'] ?? '') !== '' || (string) ($_SERVER['CONTENT_LENGTH'] ?? '0') !== '0'
     || !empty($_SERVER['HTTP_TRANSFER_ENCODING']) || !preg_match('/^[a-f0-9]{64}$/D', $key)
-    || !ctype_digit($exp) || (int)$exp <= $now || (int)$exp > $now + 3600
+    || preg_match('/^[1-9][0-9]{0,10}$/D', $exp) !== 1 || (int)$exp <= $now || (int)$exp > $now + 600
     || !hash_equals('Bearer ' . $key, $_SERVER['HTTP_AUTHORIZATION'] ?? '')) {
     http_response_code(404); exit;
 }
