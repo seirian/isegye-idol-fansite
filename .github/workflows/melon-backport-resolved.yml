@@ -1,0 +1,42 @@
+name: Develop music baseline - source policy compatibility
+on:
+  push:
+    branches: [audit/melon-develop-music-backport-20261208]
+    paths: [.github/workflows/melon-backport-resolved.yml]
+permissions: {contents: read}
+jobs:
+  check:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 8
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with: {persist-credentials: false}
+      - name: Build an isolated candidate; preserve every develop-specific nonmusic change
+        shell: bash
+        run: |
+          set -euo pipefail
+          BASE=aa084d1efb46bc4cca5de80c63effc58afea63b9; MB=1485e163f86efe148c0645c695762f46a3a96083; MAIN=871b08af3d2d7e27f0b14e744b62a677131a970a
+          A=a4029b48253fd9b0a3c4e4a99c84da42b379409a; AP=c52362603e2563e8f3aceb8e55447795f59a3854; B=4723d0bdbe9f2c226246d81ba4b0ce12c6ce8314; BP=83dd3b556fe3cf294f0e72801c1b00d7af825cf0
+          git fetch --no-tags --depth=1 origin "$BASE" "$MB" "$MAIN" "$AP" "$A" "$B" "$BP"
+          mkdir "$RUNNER_TEMP/out"; git worktree add --detach "$RUNNER_TEMP/dev" "$BASE"; cd "$RUNNER_TEMP/dev"
+          dedicated=(catalog/video-sources.json catalog/video-sources.tsv catalog/video-ui.js docs/MUSIC-VIDEO-AUDIT.md docs/MUSIC_SOURCE_AVAILABILITY.md scripts/check_music_video_sources.py scripts/compose_music_source_availability.py scripts/music_source_availability.py scripts/music_video_sources.py scripts/verify_music_source_availability.py site/music-source-availability.js tests/music-source-availability.test.js tests/test_music_source_availability.py tests/music_sources_browser.py tests/test_music_sources.py)
+          for f in "${dedicated[@]}"; do git diff --quiet "$MB" "$BASE" -- "$f" || { echo "Separate develop modification: $f"; exit 2; }; done
+          git checkout "$MAIN" -- "${dedicated[@]}"
+          git diff "$AP" "$A" -- .github/workflows/ci.yml scripts/build_release_v04.py scripts/promote_albums.py scripts/promote_review_2nd.py tests/release_v04_browser.py | git apply --3way --index -
+          git diff "$BP" "$B" -- scripts/build_release_v04.py tests/release_v04_browser.py tests/test_home_release.py tests/test_live_release.py | git apply --3way --index -
+          git diff --cached --check; git diff --cached --binary > "$RUNNER_TEMP/out/candidate.patch"
+          git diff --cached --name-only -z | xargs -0 git ls-files --stage > "$RUNNER_TEMP/out/blobs.txt"
+          cp .github/workflows/ci.yml "$RUNNER_TEMP/out/develop-ci.yml"
+          python -m pip -q install tinycss2==1.4.0 beautifulsoup4==4.14.3 pillow==11.3.0 PyYAML==6.0.3
+          python -m unittest discover -s tests -p test_music_source_availability.py -v
+          python -m unittest discover -s tests -p test_music_sources.py -v
+          node --test tests/music-source-availability.test.js
+          python scripts/check_music_video_sources.py --allow-reviewed-backup-unavailable
+      - if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: develop-music-resolved-${{ github.run_id }}
+          path: |
+            ${{ runner.temp }}/out/
+            ${{ runner.temp }}/dev/test-results/music-sources/source-audit.json
+          retention-days: 7
