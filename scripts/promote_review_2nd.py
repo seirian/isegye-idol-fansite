@@ -152,6 +152,7 @@ def build(baseline):
     # The original floating account control must clear the newly approved mobile nav.
     css=(out/'src/styles.css').read_text()+'\n@media(max-width:640px){body .isegye-account-link{bottom:calc(82px + env(safe-area-inset-bottom));}}\n'
     css += '\n' + community.css() + '\n' + content_polish.css() + '\n.notice-facts{padding-left:22px;line-height:1.8}.notice-facts li{padding:5px 0;overflow-wrap:anywhere}\n'
+    css += '\n' + (ROOT/'site/archive-intro.css').read_text()
     (out/'src/styles.css').write_text(css)
     (out/'src/app.js').write_text(app)
     (out/'src/production-ui.js').write_text(legacy)
@@ -168,7 +169,11 @@ def build(baseline):
     html = html.replace('<script src="src/app.js"></script>', '<script src="src/app.js"></script><script src="src/runtime-feeds.js"></script>')
     html = re.sub(r'<title>.*?</title>', '<title>ISEGYE! · 이세계아이돌 비공식 팬 아카이브</title>',html)
     html = re.sub(r'<meta name="description"[^>]+>', '<meta name="description" content="이세계아이돌의 소식과 일정, 음악과 콘텐츠, 함께한 활동 기록을 찾는 비공식 팬 아카이브.">',html)
-    html = html.replace('2차 검토 페이지를 열고 있습니다.','팬 아카이브를 열고 있습니다.').replace('이 페이지는 운영 사이트와 분리된 2차 검토본입니다.','공식 원본에서 최신 내용을 확인해 주세요.')
+    if not (out/'assets/isegye-group-hero.webp').is_file():
+        raise ValueError('Missing archive intro illustration')
+    html = one(html, '<div id="app"><p class="boot">2차 검토 페이지를 열고 있습니다.</p></div>', (ROOT/'site/archive-intro.html').read_text().strip())
+    html = one(html, '</head>', '<link rel="preload" as="image" type="image/webp" href="assets/isegye-group-hero.webp">\n</head>')
+    html = html.replace('이 페이지는 운영 사이트와 분리된 2차 검토본입니다.','공식 원본에서 최신 내용을 확인해 주세요.')
     if mode == 'production':
         html = html.replace('content="noindex,nofollow"','content="index,follow"')
         html = html.replace('</head>', '<link rel="canonical" href="https://isegye-idol.kr/">\n</head>')
