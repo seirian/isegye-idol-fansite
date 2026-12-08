@@ -1,0 +1,23 @@
+name: Melon receipt independent DB check - isolated only
+on:
+  push:
+    branches: [trial/melon-inour-one-slot-20261208]
+    paths: ['.github/workflows/melon-slot-readback-check.yml', 'trial/melon_host/receipt_readback.py', 'trial/melon_host/test_receipt_readback.py']
+permissions: {contents: read}
+jobs:
+  check:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with: {persist-credentials: false}
+      - name: Test saved, replayed, missing, extra and corrupt evidence in a local fixture
+        run: |
+          set -euo pipefail
+          trap 'docker rm -f melon-verify-local > /dev/null 2>&1 || true' EXIT
+          docker run -d --network none --name melon-verify-local -e MARIADB_DATABASE=seirian -e MARIADB_ALLOW_EMPTY_ROOT_PASSWORD=1 mariadb:10.6.22 --skip-networking
+          for i in $(seq 1 45); do
+            if docker exec melon-verify-local mariadb -N -uroot seirian -e 'SELECT 1' && docker exec melon-verify-local sh -c 'test "$(cat /proc/1/comm)" = mariadbd'; then break; fi
+            sleep 2
+          done
+          python trial/melon_host/test_receipt_readback.py -v
