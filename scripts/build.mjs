@@ -1,6 +1,7 @@
 /** Build the selected photocard design; deployment remains main-only. */
 import {spawnSync} from 'node:child_process';
 import {resolve} from 'node:path';
+import {installArchiveIntro} from './archive-intro.mjs';
 import {RECORDS,SOURCES,MEMBERS} from '../src/data.js';
 import {validateContent} from '../src/lib.js';
 const errors=validateContent(RECORDS,SOURCES,MEMBERS);
@@ -14,6 +15,7 @@ if (process.env.ISEGYE_BASELINE_ONLY !== 'true' && !['refs/heads/feature/review-
   const promotion=spawnSync(process.env.PYTHON||'python3',['scripts/promote_review_2nd.py'],{cwd:resolve(import.meta.dirname,'..'),env:process.env,stdio:'inherit'});
   if(promotion.error)throw promotion.error;
   if(promotion.status!==0)throw new Error('Accepted second-review production packaging failed');
+  await installArchiveIntro(resolve(import.meta.dirname,'../dist'));
 }
 
 // User-approved album promotion follows the complete operating application.
