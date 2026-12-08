@@ -9,15 +9,15 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 3
     steps:
-      - name: Read the failure from the existing nonproduction test log
+      - name: Extract failed command and traceback only
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
           set -euo pipefail
-          gh api repos/seirian/isegye-idol-fansite/actions/jobs/147407748174/logs > "$RUNNER_TEMP/job.txt"
+          gh api --allow-escape-sequences repos/seirian/isegye-idol-fansite/actions/jobs/147407748174/logs > "$RUNNER_TEMP/job.txt"
           python - <<'PY'
           import os,re
           t=open(os.environ['RUNNER_TEMP']+'/job.txt',encoding='utf-8-sig').read().splitlines()
           at=max(i for i,s in enumerate(t) if '##[error]Process completed' in s)
-          text='\n'.join(s[:500] for s in t[max(0,at-35):at+1]); print(text[-8000:])
+          for s in t[max(0,at-32):at+1]: print('TEST | '+re.sub(r'[\x00-\x1f\x7f]','',s[:600]))
           PY
