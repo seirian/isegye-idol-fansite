@@ -1,0 +1,30 @@
+name: Inspect music registry references (temporary)
+on:
+  push:
+    branches: [scratch/catalog-removal-20261208]
+permissions:
+  contents: read
+jobs:
+  inspect:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 3
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          ref: 83dd3b556fe3cf294f0e72801c1b00d7af825cf0
+          persist-credentials: false
+      - name: Inspect exact identity, registry pins and current-count contracts
+        run: |
+          python - <<'PY'
+          import re, subprocess
+          from pathlib import Path
+          for name in subprocess.check_output(['git','ls-files','-z']).decode().split('\0'):
+              p=Path(name)
+              if not name or p.suffix not in ('.py','.js','.json','.tsv','.md','.yml','.mjs','.sh','.html'): continue
+              if p.stat().st_size > 20000000: continue
+              s=p.read_text(); hit=list(re.finditer(r'1gyP90SDsNc|DoBongSoon|도봉순|5663e8f2d1d4a4af38d3beb0cd77ec44e7a3239c630ec78da497e6ce3a53e2aa|video-sources\.(?:json|tsv)',s,re.I));
+              for m in hit[:6]: print(name,'=>',s[max(m.start()-42,0):m.end()+64].replace('\n',' '))
+              if p.suffix in ('.py','.js','.md','.yml','.sh','.mjs') and p.stat().st_size < 230000:
+                  for line in s.splitlines():
+                      if len(line)<1600 and re.search(r'\b151\b|151개|151건|151_selected|72_links',line): print(name,'COUNT',line.strip()[:310])
+          PY
