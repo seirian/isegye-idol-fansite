@@ -1,0 +1,32 @@
+name: Melon preflight - gateway rehearsal (no hosting writes)
+on:
+  push:
+    branches: [trial/melon-inour-one-slot-20261208]
+    paths:
+      - .github/workflows/melon-gateway-preflight-rehearsal.yml
+      - trial/melon_host/check_gateway_preflight.py
+      - trial/melon_host/gateway_preflight.py
+      - trial/melon_host/runtime_check.php
+permissions:
+  contents: read
+jobs:
+  check:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 6
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with: {persist-credentials: false}
+      - name: Install disposable CGI and parser dependencies
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y --no-install-recommends php8.3-cgi php8.3-cli php8.3-curl php8.3-xml php8.3-mysql python3-bs4 python3-pil python3-yaml python3-tinycss2
+      - name: Unauthenticated origin status and isolated CGI route acceptance tests
+        run: /usr/bin/python3 trial/melon_host/check_gateway_preflight.py
+      - name: Retain sanitized evidence
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: melon-preflight-rehearsal-${{ github.run_id }}-${{ github.run_attempt }}
+          path: preflight-rehearsal.json
+          if-no-files-found: warn
+          retention-days: 14
