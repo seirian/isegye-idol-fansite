@@ -1,18 +1,21 @@
-# 멜론 시험 전 웹 PHP 확인 (수집·DB 접근 없음)
+# 인아워넷 웹 PHP 점검 — 파일 업로드만으로 호출할 수 없음
 
-SSH PATH에 php가 없어도 웹 PHP는 별도다. 2026-10-27 01:13 KST 인아워넷 [실측 로그](https://github.com/seirian/isegye-idol-fansite/actions/runs/40356877419/job/121691601841)는 PHP 8.5.12, cURL 및 PDO MySQL을 확인했다. 당시 DOM은 점검하지 않았다. 이 기록은 현재 설정을 보증하지 않는다.
+목적은 운영 웹 PHP의 curl, DOM/XPath, PDO MySQL 존재 확인이다. 멜론 요청, DB 연결이나 기록, 운영 피드 게시 또는 72시간 시험이 아니다. SSH의 PHP 바이너리가 없어도 별개다. 2026-10-27의 [이전 웹 실측](https://github.com/seirian/isegye-idol-fansite/actions/runs/40356877419/job/121691601841)은 당시 curl/PDO MySQL만 확인했고 DOM을 검사하지 않았다.
 
-이 빌드에 자동 배포·예약 호출은 없다. 이 절차의 담당자는 기존 호스팅 배포 담당자다. 비밀번호, DB 접속, DB 관리자 계정, phpinfo(), 실제 차트 요청은 필요 없다.
+## 먼저 확인한 운영 경로
 
-1. 배포 전 기존 생산 중지·공통 잠금과 이세돌 전용 경로 소유권을 확인한다. 잠금·배포가 진행 중이면 중단한다. 기존 승인된 배포 절차를 통해서만 `runtime_check.php`를 별도 시험 경로에 둔다. 예: `/ops/melon-trial/runtime_check.php`. 기존 관리자 라우트, 인증 모듈, 공통 .htaccess를 바꾸거나 직접 파일 복사로 보호를 우회하지 않는다. 허용된 경로가 아니거나 기존 파일과 충돌하면 중단한다.
-2. 관리자 내부에서 생성한 무작위 32바이트(소문자 64자리 hex)의 `MELON_PREFLIGHT_TOKEN`과 현재로부터 10분 뒤의 Unix 초 `MELON_PREFLIGHT_EXPIRES`를 웹 PHP에만 적용한다. DB/SSH 비밀번호와 별개인 임시 키다. 웹루트의 설정 파일, Git, URL이나 채팅에 키를 남기지 않는다. 보호된 설정을 넣을 수 없으면 점검을 보류한다. 이 설정은 원본 수집기를 활성화하지 않는다.
-3. 운영자가 같은 키를 로컬 세션 환경에만 주입하고, 정확한 HTTPS 주소에 `Authorization: Bearer <키>` 헤더로 빈 POST를 1회 보낸다. 키를 커맨드라인에 직접 입력하거나 리디렉션을 따라가지 않는다. PowerShell 예시(다른 URL로 이동하면 중단):
+현재 보호 라우터(`scripts/auth_routing.py`)는 도트 경로를 거절하고 예외로 허용한 텍스트 파일과 access.php 외의 요청을 access.php로 보낸다. 게이트웨이는 처리기가 없는 POST에 405를 반환한다. 2026-12-08 18:27 KST [고정 경로에 보낸 무인증 빈 POST](https://github.com/seirian/isegye-idol-fansite/actions/runs/48029544169/job/147350695771) 역시 405와 `Method not allowed`였다. 따라서 웹루트나 릴리스 디렉터리에 PHP를 단독 업로드하지 않는다. 405는 PHP 모듈의 검사 결과가 아니다. `.htaccess` 예외 추가나 모니터의 관리자 권한 변경도 하지 않는다.
 
-```powershell
-$headers = @{ Authorization = "Bearer $env:MELON_PREFLIGHT_TOKEN" }
-Invoke-RestMethod -Method Post -Uri 'https://isegye-idol.kr/ops/melon-trial/runtime_check.php' -Headers $headers -MaximumRedirection 0 -TimeoutSec 15
-```
+## 변경 후보를 검증하는 방법 (운영 미배포)
 
-200과 `curl`, `dom`, `pdo_mysql` 세 항목이 모두 true여야 이 단계 통과다. 503의 false 항목은 해당 모듈/기능 미확인으로 남긴다. 404 또는 HTML 로그인 화면 등은 접근/경로/인증 미확인이며 모듈 부재로 판단하지 않는다. 응답에는 버전·서버 경로·계정·DB 정보가 없다. 점검 뒤 키를 비활성화하고 같은 배포 절차로 점검 파일만 제거 후 재접근 거부를 확인한다.
+`python3 trial/melon_host/gateway_preflight.py <존재하지_않는_로컬_파일>`은 현재 빌더의 Gateway에 정확한 단일 경로 `/ops/melon-trial/runtime_check.php`와 검토한 runtime_check.php 본문만 조합한다. 이 파일은 검토·검증용이다. **운영 access.php 또는 .auth-runtime 내부 파일에 직접 덮어쓰면 안 된다.** 기본 운영 빌드에는 자동 포함되지 않는다. 검색 매개변수나 URL 경로로 임의 파일을 고를 수 없다. 운영 계정ㆍ데이터베이스 권한을 토큰으로 부여하지 않는다. 점검 함수는 세 기능을 확인한 뒤 길이가 제한된 결과만 반환한다. 기존 게이트웨이 자체의 정상 접근 검사와 계정 조회는 원래대로 유지한다.
 
-이 점검의 통과는 멜론 연결, DB 쓰기 또는 한 회차 수집 성공이 아니다. 다음 실제 시험에만 별도의 수집 키와 두 테이블 범위의 런타임 DB 연결이 필요하다. 공개 웹 코드에 phpMyAdmin 관리자 비밀번호를 넣지 않는다. 사용 가능한 DB 연결의 범위를 확정할 수 없으면 기록 시험은 진행하지 않는다.
+`trial/melon_host/check_gateway_preflight.py`는 실제 게이트웨이 생성기, PHP CGI, 격리된 임시 계정 저장소로 정상 키, 오입력, 만료, 모듈 누락, 이전 게이트웨이로 원복 후 거부를 시험한다. 별도로 운영 주소에 익명 POST 한 번만 전송한다. 공개 Origin에 응답한 상태와 격리 환경에서 검사한 기능은 서로 다른 결과로 기록한다. 실패한 실행도 보존한다. 개발용 비밀값이나 운영 키는 출력하지 않는다.
+
+## 운영 점검을 완료했다고 말할 수 있는 조건
+
+1. 기존 보호 배포 경로에서 **점검 전용 변경만 포함한** 검토된 런타임 번들을 만든다. 현재 패키지 생성기와 활성화 검증기 모두 동일한 승인된 Gateway 바이트를 인정해야 한다. 전체 사이트를 단순 재배포하거나 초안 브랜치에 production 시크릿을 제공하지 않는다. 관련 없는 코드가 포함되거나 이 조건을 충족하지 못하면 운영 쓰기를 하지 않는다.
+2. 현재 main, 중지 정책과 운영 잠금을 배포 직전에 확인한다. 이전 런타임/포인터와 보호 파일 해시를 보존한다. 과거 모니터의 lock released 기록으로 현재 락을 대신하지 않는다.
+3. 호스팅이 지원하는 비공개 환경 설정으로 웹 PHP에만 `MELON_PREFLIGHT_TOKEN`(무작위 32바이트의 소문자 hex)과 `MELON_PREFLIGHT_EXPIRES`(최대 600초 유효)를 공급한다. DB 또는 관리자 비밀번호로 대체하지 않는다. 보호된 설정 경로가 없으면 무인증 공개 경로를 만들지 않는다.
+4. 승인된 번들 상태에서 정확한 HTTPS 주소에 맞는 Bearer 키로 빈 POST 한 번. 리디렉션과 인증 오류를 성공으로 간주하지 않는다. 200 + curl/dom/pdo_mysql 세 boolean의 true일 때만 호스팅 웹 기능 통과. 503은 개별 모듈 미충족이며 401/403/404/405 등은 모듈 존재 증거가 아니다.
+5. 키를 즉시 폐기하고 기존 배포 방식으로 이전 런타임 복구, 포인터/보호 파일 확인, 이전 키로 재접근 거부를 확인한다. 그 뒤에만 별도로 멜론 1회차 수집·저장 시험을 검토한다. 운영 신규 배치는 여기서 켜지 않는다.
