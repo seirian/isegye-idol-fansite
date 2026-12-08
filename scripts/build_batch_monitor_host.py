@@ -43,7 +43,7 @@ MANUAL_HOOK = """        // Separate capability worker and live-session administ
         }
         if (in_array($path, ['/ops/batches/control','/ops/batches/manual.js','/ops/batches/manual.css'], true)) {
             require_once $this->runtime.'/BatchManual.php';
-            BatchManual::serve($this->root, fn($id) => $this->store->access($id)); return;
+            BatchManual::serve($this->root, $path, $access, $this->config['origin']); return;
         }
 """
 
