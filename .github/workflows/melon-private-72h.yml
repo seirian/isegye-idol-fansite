@@ -1,0 +1,66 @@
+name: Melon - bounded 72-hour private capture (December trial)
+on:
+  pull_request:
+    paths: ['monitoring/Melon72h.php','scripts/melon_hosted_72h.py','scripts/melon_72h_plan.py','scripts/build_batch_monitor_host.py','tests/test_hosted_72h.py','.github/workflows/melon-private-72h.yml']
+  schedule:
+    - cron: '12 * 10-12 12 *'
+permissions: {contents: read, actions: read}
+jobs:
+  review:
+    if: github.event_name == 'pull_request'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with: {persist-credentials: false}
+      - run: |
+          set -eu
+          sudo apt-get update -qq
+          sudo apt-get install -y --no-install-recommends php8.3-cli php8.3-curl php8.3-xml python3-bs4 python3-pil python3-yaml python3-tinycss2
+          php -l monitoring/Melon72h.php
+          python -m py_compile scripts/melon_hosted_72h.py scripts/melon_72h_plan.py
+          /usr/bin/python3 tests/test_hosted_one_slot.py -v
+          /usr/bin/python3 tests/test_hosted_72h.py -v
+  plan:
+    if: github.event_name == 'schedule' && github.repository == 'seirian/isegye-idol-fansite' && github.ref == 'refs/heads/main' && github.run_attempt == 1 && vars.PRODUCTION_PAUSED != 'true' && vars.ISEGYE_ALBUMS_PAUSED != 'true'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    outputs: {slot: '${{ steps.register.outputs.slot }}', registered: '${{ steps.register.outputs.registered }}'}
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with: {persist-credentials: false}
+      - id: register
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PRODUCTION_PAUSED: ${{ vars.PRODUCTION_PAUSED }}
+          ISEGYE_ALBUMS_PAUSED: ${{ vars.ISEGYE_ALBUMS_PAUSED }}
+        run: python scripts/melon_72h_plan.py
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        if: always()
+        with: {name: 'melon-72h-plan-${{ github.run_id }}', path: melon-72h-plan.json, retention-days: 30, if-no-files-found: warn}
+  capture:
+    needs: plan
+    if: needs.plan.result == 'success' && needs.plan.outputs.slot != '' && github.run_attempt == 1 && vars.PRODUCTION_PAUSED != 'true' && vars.ISEGYE_ALBUMS_PAUSED != 'true'
+    concurrency: {group: isegye-inour-production, cancel-in-progress: false, queue: max}
+    environment: production
+    runs-on: ubuntu-24.04
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with: {persist-credentials: false}
+      - name: Install pinned transport and independent parser
+        run: |
+          python3 -m venv /tmp/slot-tools
+          /tmp/slot-tools/bin/pip -q install paramiko==5.0.0 PyYAML==6.0.3 pillow==11.3.0 beautifulsoup4==4.14.3 tinycss2==1.4.0
+      - name: Capture this slot and independently check immutable replay
+        env:
+          GH_TOKEN: ${{ github.token }}
+          ISEGYE_SFTP_PASSWORD: ${{ secrets.ISEGYE_SFTP_PASSWORD }}
+          TARGET_SLOT: ${{ needs.plan.outputs.slot }}
+          PLAN_REGISTERED_KST: ${{ needs.plan.outputs.registered }}
+          PRODUCTION_PAUSED: ${{ vars.PRODUCTION_PAUSED }}
+          ISEGYE_ALBUMS_PAUSED: ${{ vars.ISEGYE_ALBUMS_PAUSED }}
+        run: /tmp/slot-tools/bin/python scripts/melon_hosted_72h.py
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        if: always()
+        with: {name: 'melon-72h-capture-${{ github.run_id }}', path: melon-72h-result.json, retention-days: 30, if-no-files-found: warn}
