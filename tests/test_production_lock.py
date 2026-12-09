@@ -314,6 +314,11 @@ class LockRecoveryTests(unittest.TestCase):
 
 
 class ActiveWriterInspectionTests(unittest.TestCase):
+    def setUp(self):
+        sleeper = patch.object(recover.time, 'sleep')
+        self.sleep_mock = sleeper.start()
+        self.addCleanup(sleeper.stop)
+
     def make_api(self, writer_status='queued', *, broken_queue=False, truncated=False):
         main = 'a' * 40
         own = {'id': 456, 'run_attempt': 1, 'path': recover.SELF_WORKFLOW,
@@ -360,8 +365,18 @@ class ActiveWriterInspectionTests(unittest.TestCase):
             recover.active_writers(self.make_api(broken_queue=True), 456, 'a' * 40)
 
     def test_incomplete_active_listing_is_never_absence_evidence(self):
+        api = self.make_api(truncated=True)
+        original = api.get
+        queried = []
+        def get(endpoint):
+            if endpoint.startswith('actions/runs?status=in_progress'):
+                queried.append(endpoint)
+            return original(endpoint)
+        api.get = get
         with self.assertRaisesRegex(d.Stop, 'truncated'):
-            recover.active_writers(self.make_api(truncated=True), 456, 'a' * 40)
+            recover.active_writers(api, 456, 'a' * 40)
+        self.assertEqual(len(queried), 2)
+        self.sleep_mock.assert_called_once_with(recover.ACTIVE_LISTING_SETTLE_SECONDS)
 
     def test_transient_truncation_restarts_complete_sweep_once(self):
         api = self.make_api()
@@ -378,6 +393,7 @@ class ActiveWriterInspectionTests(unittest.TestCase):
         result = recover.active_writers(api, 456, 'a' * 40)
         self.assertTrue(result['complete'])
         self.assertTrue(result['listingRetryUsed'])
+        self.sleep_mock.assert_called_once_with(recover.ACTIVE_LISTING_SETTLE_SECONDS)
         self.assertIn('queued page 1, expected 1, observed 0', result['listingRetryReason'])
         self.assertEqual(queries[0], queries[2])
         self.assertEqual(len(queries), 7)
@@ -398,6 +414,7 @@ class ActiveWriterInspectionTests(unittest.TestCase):
         with self.assertRaisesRegex(d.Stop, 'truncated'):
             recover.active_writers(api, 456, 'a' * 40)
         self.assertEqual(len(queries), 1)
+        self.sleep_mock.assert_not_called()
 
     def test_missing_self_even_with_matching_counts_is_blocked(self):
         api = self.make_api()
@@ -425,6 +442,7 @@ class ActiveWriterInspectionTests(unittest.TestCase):
         with self.assertRaisesRegex(d.Stop, 'provenance invalid'):
             recover.active_writers(api, 456, 'a' * 40)
         self.assertFalse(getattr(api, 'active_listing_retry_used', False))
+        self.sleep_mock.assert_not_called()
 
     def test_current_main_change_is_not_ignored(self):
         with self.assertRaisesRegex(d.Stop, 'Main changed'):
