@@ -3,7 +3,7 @@ on:
   pull_request:
     paths: ['monitoring/Melon72h.php','scripts/melon_hosted_72h.py','scripts/melon_72h_plan.py','scripts/build_batch_monitor_host.py','tests/test_hosted_72h.py','.github/workflows/melon-private-72h.yml']
   schedule:
-    - cron: '12 * 10-12 12 *'
+    - cron: '12 * 14-16 12 *'
 permissions: {contents: read, actions: read}
 jobs:
   review:

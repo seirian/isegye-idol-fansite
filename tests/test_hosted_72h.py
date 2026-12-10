@@ -6,8 +6,8 @@ class HostedSlotTest(unittest.TestCase):
  def test_night_top_only(self):self.exercise(True)
  def exercise(self,night):
   with tempfile.TemporaryDirectory() as td:
-   wd=Path(td);slot=1796860800+(16*3600 if night else 0);now=slot+720;parent=wd/'.melon-capture-72h-dec10-v1';parent.mkdir(mode=0o700);dr=parent/str(slot);dr.mkdir(mode=0o700);key=secrets.token_hex(32); grant=dr/'grant';runner=wd/'runner.php'
-   for p,raw in ((parent/'.owner','melon-72h-dec10-v1\n'),(parent/'.htaccess','Require all denied\n'),(dr/'.htaccess','Require all denied\n')):p.write_text(raw);p.chmod(0o600)
+   wd=Path(td);slot=1797206400+(16*3600 if night else 0);now=slot+720;parent=wd/'.melon-capture-72h-dec14-v1';parent.mkdir(mode=0o700);dr=parent/str(slot);dr.mkdir(mode=0o700);key=secrets.token_hex(32); grant=dr/'grant';runner=wd/'runner.php'
+   for p,raw in ((parent/'.owner','melon-72h-dec14-v1\n'),(parent/'.htaccess','Require all denied\n'),(dr/'.htaccess','Require all denied\n')):p.write_text(raw);p.chmod(0o600)
    expected=('top',) if night else ('top','hot');expected_fetches='1\n' if night else '1\n2\n'
    runner.write_text('''<?php namespace Isegye\\Access;
 function time(){return (int)getenv('NOW');}
@@ -38,6 +38,11 @@ class PlanTest(unittest.TestCase):
   from melon_72h_plan import START,END,expected,target,charts
   rows=expected()
   self.assertEqual(END-START,72*3600)
+  self.assertEqual((START,END),(1797206400,1797465600))
+  self.assertIn(f'const START={START};',MOD.read_text())
+  self.assertIn(f'const END={END};',MOD.read_text())
+  self.assertIn("cron: '12 * 14-16 12 *'",(ROOT/'.github/workflows/melon-private-72h.yml').read_text())
+  self.assertIn("MARKER='[melon-72h-20261214] '",(ROOT/'scripts/melon_72h_plan.py').read_text())
   self.assertEqual(len(rows),72)
   self.assertEqual(sum('top' in r['charts'] for r in rows),72)
   self.assertEqual(sum('hot' in r['charts'] for r in rows),54)

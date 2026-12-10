@@ -5,9 +5,9 @@ from pathlib import Path
 
 REPO='seirian/isegye-idol-fansite'
 KST=dt.timezone(dt.timedelta(hours=9))
-START=int(dt.datetime(2026,12,10,9,tzinfo=KST).timestamp())
+START=int(dt.datetime(2026,12,14,9,tzinfo=KST).timestamp())
 END=START+72*3600
-MARKER='[melon-72h-20261210] '
+MARKER='[melon-72h-20261214] '
 WORKFLOW='.github/workflows/melon-private-72h.yml'
 PATHS=(WORKFLOW,'scripts/melon_72h_plan.py','scripts/melon_hosted_72h.py',
        'monitoring/Melon72h.php','scripts/build_batch_monitor_host.py')
@@ -33,7 +33,7 @@ def api(endpoint):
 def deployments(sha=None):
     q='actions/workflows/production.yml/runs?branch=main&event=push&per_page=100'
     if sha: q+='&head_sha='+sha
-    else: q+='&created=2026-12-08T23:00:00Z..2026-12-10T00:00:00Z'
+    else: q+='&created=2026-12-10T00:00:00Z..2026-12-14T00:00:00Z'
     doc=api(q);rows=doc['workflow_runs']
     need(doc['total_count']==len(rows)<=100,'deployment_inventory_incomplete')
     return rows

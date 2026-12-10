@@ -10,7 +10,7 @@ from build_batch_monitor_host import patched
 import auth_routing as routing
 from melon_72h_plan import plan, charts, START, END
 
-ROOT=Path(__file__).resolve().parents[1]; ROUTE='/ops/melon-trial/72h'; BASE='/.melon-capture-72h-dec10-v1'
+ROOT=Path(__file__).resolve().parents[1]; ROUTE='/ops/melon-trial/72h'; BASE='/.melon-capture-72h-dec14-v1'
 KST=timezone(timedelta(hours=9)); OUT=Path('melon-72h-result.json'); SHA=lambda b:hashlib.sha256(b).hexdigest()
 def require(ok,why):
     if not ok:raise ValueError(why)
@@ -53,7 +53,7 @@ def private_dir(r,p):
     r.parents(p);r.s.mkdir(p,0o700);r.directory(p)
     require(stat.S_IMODE(r.info(p).st_mode)==0o700,'private_dir_mode')
 def exercise(r,slot,report):
-    base=d.ROOT+BASE;folder=base+'/'+str(slot);marker=b'melon-72h-dec10-v1\n'
+    base=d.ROOT+BASE;folder=base+'/'+str(slot);marker=b'melon-72h-dec14-v1\n'
     if r.info(base) is None:
         private_dir(r,base);private_new(r,base+'/.owner',marker);private_new(r,base+'/.htaccess',b'Require all denied\n')
     r.directory(base);require(stat.S_IMODE(r.info(base).st_mode)==0o700 and read_private(r,base,'.owner')[0]==marker and read_private(r,base,'.htaccess')[0]==b'Require all denied\n','private_root_mismatch')
