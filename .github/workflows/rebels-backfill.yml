@@ -1,8 +1,5 @@
 name: REBELS - one-time verified historical repair
 on:
-  workflow_run:
-    workflows: ['Production - isolated inour SFTP deployment']
-    types: [completed]
   workflow_dispatch:
 permissions:
   contents: read
