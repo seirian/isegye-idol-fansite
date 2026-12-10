@@ -100,7 +100,7 @@ class History(unittest.TestCase):
         for n in ('../../.auth-private/accounts.json','/web/.htaccess','index.html'):
             with self.assertRaises(d.Stop):p.path(n)
     def test_weekly_workflow_and_gate(self):
-        s=(ROOT/'.github/workflows/history-monthly.yml').read_text();self.assertIn("cron: '0 15 * * 6'",s)
+        s=(ROOT/'.github/workflows/history-monthly.yml').read_text();self.assertNotIn('cron:',s);self.assertIn('workflow_dispatch:',s)
         self.assertNotIn('workflow_run:',s);self.assertNotIn('  push:',s);self.assertIn('ISEGYE_HISTORY_PAUSED',s)
         self.assertIn('group: isegye-inour-production',s);self.assertIn("github.ref == 'refs/heads/main'",s)
         s=(ROOT/'auth/Gateway.php').read_text();self.assertLess(s.index("if (!$access['allowed'])"),s.index("if ($path === '/api/history')"))

@@ -82,7 +82,7 @@ class CadenceRevision(unittest.TestCase):
     def test_no_extra_playground_auto_triggers_or_source_check_dispatch(self):
         workflow = (ROOT / '.github/workflows/playground-daily.yml').read_text()
         triggers = workflow.split('on:\n', 1)[1].split('permissions:', 1)[0]
-        self.assertEqual(re.findall(r'^  ([a-z_]+):', triggers, re.M), ['schedule', 'workflow_dispatch'])
+        self.assertEqual(re.findall(r'^  ([a-z_]+):', triggers, re.M), ['workflow_dispatch'])
         source_check = (ROOT / '.github/workflows/playground-bank-checks.yml').read_text()
         self.assertNotIn('/dispatches', source_check)
         self.assertNotIn('actions: write', source_check)
