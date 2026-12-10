@@ -22,7 +22,7 @@ class BoundedBannerRetry(unittest.TestCase):
         fake = SimpleNamespace(SSHException=SSHException,
                                Transport=Mock(side_effect=transports))
         resources = []
-        with patch.object(d.socket, "create_connection", side_effect=sockets) as connect, \\
+        with patch.object(d.socket, "create_connection", side_effect=sockets) as connect, \
                 patch.object(d.time, "sleep") as sleep:
             if failing is None:
                 value = d.open_pre_auth_transport(fake, resources,
@@ -75,7 +75,7 @@ class BoundedBannerRetry(unittest.TestCase):
         err = OSError("connect failed")
         fake = SimpleNamespace(SSHException=SSHException,
                                Transport=Mock())
-        with patch.object(d.socket, "create_connection", side_effect=err) as connect, \\
+        with patch.object(d.socket, "create_connection", side_effect=err) as connect, \
                 patch.object(d.time, "sleep") as sleep:
             with self.assertRaises(OSError):
                 d.open_pre_auth_transport(fake, [], connect_timeout=15)
@@ -88,7 +88,7 @@ class BoundedBannerRetry(unittest.TestCase):
         sock = Mock()
         fake = SimpleNamespace(SSHException=SSHException,
                                Transport=Mock(side_effect=err))
-        with patch.object(d.socket, "create_connection", return_value=sock), \\
+        with patch.object(d.socket, "create_connection", return_value=sock), \
                 patch.object(d.time, "sleep") as sleep:
             with self.assertRaises(RuntimeError):
                 d.open_pre_auth_transport(fake, [], connect_timeout=15)
