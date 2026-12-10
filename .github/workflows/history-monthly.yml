@@ -1,7 +1,6 @@
 name: History - weekly verified activity refresh
 on:
-  schedule:
-    - cron: '0 15 * * 6' # Sunday 00:00 Asia/Seoul = Saturday 15:00 UTC
+  # Maintenance reset 2026-12-10: automatic writes suspended.
   workflow_dispatch:
 permissions: {contents: read}
 concurrency:

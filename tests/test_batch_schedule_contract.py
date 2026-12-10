@@ -13,7 +13,7 @@ EXPECTED = {
     'schedule-refresh.yml': ('5 1,3,5,7,9,11,13,15,17,19,21,23 * * *', 84, lambda d: d.hour % 2 == 0 and d.minute == 5),
     'history-monthly.yml': ('0 15 * * 6', 1, lambda d: d.weekday() == 6 and (d.hour, d.minute) == (0, 0)),
 }
-MAINTENANCE_SUSPENDED = frozenset({'albums-daily.yml', 'schedule-refresh.yml'})
+MAINTENANCE_SUSPENDED = frozenset(EXPECTED)
 
 def matches(cron, value):
     fields = cron.split()

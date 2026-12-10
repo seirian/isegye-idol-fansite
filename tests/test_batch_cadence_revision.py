@@ -19,11 +19,9 @@ class CadenceRevision(unittest.TestCase):
         for kind in ('schedule', 'playground'):
             text = (ROOT / '.github/workflows' / w.SPECS[kind][0]).read_text()
             crons = re.findall(r"^    - cron: '([^']+)'", text, re.M)
-            if kind == 'schedule':
-                self.assertEqual(crons, [])  # Maintenance pause; validate logical cadence with the approved fixture.
-                crons = ['5 1,3,5,7,9,11,13,15,17,19,21,23 * * *']
-            else:
-                self.assertEqual(len(crons), 1)
+            self.assertEqual(crons, [])  # Writer schedules are suspended during maintenance.
+            crons = {'schedule': ['5 1,3,5,7,9,11,13,15,17,19,21,23 * * *'],
+                     'playground': ['0 23 * * *']}[kind]  # Historical cadence fixture only.
             previous = start - timedelta(days=1)
             slots = []
             for minute in range(8 * 24 * 60):

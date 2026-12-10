@@ -1,7 +1,6 @@
 name: Music - daily verified catalog refresh
 on:
-  schedule:
-    - cron: '0 21 * * *' # daily 06:00 Asia/Seoul (UTC previous day 21:00)
+  # Maintenance reset 2026-12-10: automatic writes suspended.
   workflow_dispatch:
 permissions: {contents: read}
 concurrency:
