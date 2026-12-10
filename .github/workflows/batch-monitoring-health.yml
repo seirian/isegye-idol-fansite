@@ -1,7 +1,6 @@
 name: Batch monitoring - bounded freshness recovery
 on:
-  schedule:
-    - cron: '4,24,44 * * * *'
+  # Maintenance reset 2026-12-10: manual-only until independently reapproved.
   workflow_dispatch:
 permissions:
   contents: read
