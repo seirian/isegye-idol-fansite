@@ -1,28 +1,7 @@
 name: Batch monitoring - administrator-only production status
 on:
-  schedule:
-    - cron: '7,17,27,37,47,57 * * * *'
+  # Maintenance reset 2026-12-10: manual-only until independently reapproved.
   workflow_dispatch:
-  push:
-    branches: [main]
-    paths:
-      - monitoring/**
-      - scripts/*batch_monitor*.py
-      - tests/*batch_monitor*
-      - .github/workflows/batch-monitoring.yml
-  workflow_run:
-    workflows:
-      - Albums - hourly verified metadata and chart refresh
-      - Melon charts - independent lightweight evidence capture
-      - Music - daily verified catalog refresh
-      - Schedule - every 2 hours permitted-source refresh
-      - Content - verified channel video catalog
-      - Playground - daily verified question bank
-      - History - weekly verified activity refresh
-      - Production - isolated inour SFTP deployment
-      - Batches - verified outcome recovery watchdog
-    types: [completed]
-    branches: [main]
 permissions:
   contents: read
   actions: read
