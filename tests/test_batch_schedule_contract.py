@@ -13,6 +13,7 @@ EXPECTED = {
     'schedule-refresh.yml': ('5 1,3,5,7,9,11,13,15,17,19,21,23 * * *', 84, lambda d: d.hour % 2 == 0 and d.minute == 5),
     'history-monthly.yml': ('0 15 * * 6', 1, lambda d: d.weekday() == 6 and (d.hour, d.minute) == (0, 0)),
 }
+MAINTENANCE_SUSPENDED = frozenset({'albums-daily.yml', 'schedule-refresh.yml'})
 
 def matches(cron, value):
     fields = cron.split()
@@ -29,6 +30,9 @@ class BatchSchedules(unittest.TestCase):
             with self.subTest(workflow=filename):
                 text = (ROOT / '.github/workflows' / filename).read_text()
                 crons = re.findall(r"^    - cron: '([^']+)'", text, re.M)
+                if filename in MAINTENANCE_SUSPENDED:
+                    self.assertEqual(crons, [])
+                    continue
                 self.assertEqual(crons, [expected, '20,40 0-15,22-23 * * *'] if filename == 'albums-daily.yml' else [expected])
                 if filename == 'albums-daily.yml':
                     extra = [start+timedelta(minutes=i) for i in range(7*24*60) if matches(crons[1], start+timedelta(minutes=i))]
@@ -43,7 +47,8 @@ class BatchSchedules(unittest.TestCase):
             with self.subTest(workflow=filename):
                 text = (ROOT / '.github/workflows' / filename).read_text()
                 triggers = text.split('on:\n', 1)[1].split('permissions:', 1)[0]
-                self.assertEqual(re.findall(r'^  ([a-z_]+):', triggers, re.M), ['schedule', 'workflow_dispatch', 'push'] if filename == 'albums-daily.yml' else ['schedule', 'workflow_dispatch'])
+                expected_events = ['workflow_dispatch'] if filename in MAINTENANCE_SUSPENDED else ['schedule', 'workflow_dispatch']
+                self.assertEqual(re.findall(r'^  ([a-z_]+):', triggers, re.M), expected_events)
                 self.assertIn("github.ref == 'refs/heads/main'", text)
                 self.assertIn("github.repository == 'seirian/isegye-idol-fansite'", text)
                 self.assertIn('PRODUCTION_PAUSED', text)
