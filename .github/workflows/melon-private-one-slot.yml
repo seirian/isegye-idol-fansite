@@ -1,0 +1,82 @@
+name: Melon - one externally timed private capture (December trial)
+on:
+  pull_request:
+    paths: ['monitoring/MelonOneSlot.php','scripts/build_batch_monitor_host.py','scripts/melon_hosted_slot.py','tests/test_hosted_one_slot.py','.github/workflows/melon-private-one-slot.yml']
+  workflow_run:
+    workflows: ['Production - isolated inour SFTP deployment']
+    branches: [main]
+    types: [completed]
+permissions: {contents: read}
+jobs:
+  review:
+    if: github.event_name == 'pull_request'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 8
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with: {persist-credentials: false}
+      - name: Check old gateway bytes, actual PHP write guard, replay and damaged partial capture
+        run: |
+          set -eu
+          sudo apt-get update -qq
+          sudo apt-get install -y --no-install-recommends php8.3-cli php8.3-curl php8.3-xml python3-bs4 python3-pil python3-yaml python3-tinycss2
+          php -l monitoring/MelonOneSlot.php
+          python -m py_compile scripts/melon_hosted_slot.py
+          /usr/bin/python3 tests/test_hosted_one_slot.py -v
+          PYTHONPATH=scripts /usr/bin/python3 - <<'PY'
+          import hashlib
+          from build_batch_monitor_host import ROOT,patched,SLOT_HOOK
+          gw=patched((ROOT/'auth/Gateway.php').read_text());assert gw.count(SLOT_HOOK)==1
+          assert hashlib.sha256(gw.replace(SLOT_HOOK,'',1).encode()).hexdigest()=='e49a2be5e8fcb2b66474a01598c0fac38af1ddd8d171bcc287e7b74e58241677'
+          PY
+  plan:
+    if: >-
+      github.event_name == 'workflow_run' && github.run_attempt == 1 && github.repository == 'seirian/isegye-idol-fansite' && github.ref == 'refs/heads/main' &&
+      github.event.workflow_run.head_repository.full_name == github.repository && github.event.workflow_run.event == 'push' &&
+      github.event.workflow_run.head_branch == 'main' && github.event.workflow_run.head_sha == github.sha && github.event.workflow_run.run_attempt == 1 && github.event.workflow_run.conclusion == 'success' &&
+      startsWith(github.event.workflow_run.head_commit.message, '[melon-slot-20261208] ') && vars.PRODUCTION_PAUSED != 'true' && vars.ISEGYE_ALBUMS_PAUSED != 'true'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 19
+    outputs: {slot: '${{ steps.register.outputs.slot }}'}
+    steps:
+      - id: register
+        name: Record a fresh source hour and future delivery time before taking any server lock
+        run: |
+          python3 -u - <<'PY'
+          import os,time
+          from datetime import datetime,timezone,timedelta
+          tz=timezone(timedelta(hours=9));now=int(time.time());slot=now//3600*3600
+          if now-slot>=48*60:slot+=3600
+          t=max(slot+180,(now//60+1)*60+5);d=datetime.fromtimestamp(slot,tz)
+          if not (datetime(2026,12,8,21,tzinfo=tz)<=d<datetime(2026,12,10,tzinfo=tz)) or 1<=d.hour<=6:raise SystemExit('Outside approved trial period; no automatic rescheduling')
+          msg='Registered KST slot '+d.isoformat()+'; earliest external delivery '+datetime.fromtimestamp(t,tz).isoformat();print(msg)
+          with open(os.environ['GITHUB_STEP_SUMMARY'],'a') as f:print(msg,file=f)
+          with open(os.environ['GITHUB_OUTPUT'],'a') as f:print('slot='+str(slot),file=f)
+          time.sleep(max(0,t-time.time()))
+          PY
+  capture:
+    needs: plan
+    if: needs.plan.result == 'success' && github.run_attempt == 1 && vars.PRODUCTION_PAUSED != 'true' && vars.ISEGYE_ALBUMS_PAUSED != 'true'
+    concurrency: {group: isegye-inour-production, cancel-in-progress: false, queue: max}
+    environment: production
+    runs-on: ubuntu-24.04
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with: {ref: '${{ github.sha }}', persist-credentials: false}
+      - name: Install pinned transport and independent parser
+        run: |
+          python3 -m venv /tmp/slot-tools
+          /tmp/slot-tools/bin/pip -q install paramiko==5.0.0 PyYAML==6.0.3 pillow==11.3.0 beautifulsoup4==4.14.3 tinycss2==1.4.0
+      - name: Send HTTPS from outside the host; independently read private originals and verify replay
+        env:
+          GH_TOKEN: ${{ github.token }}
+          ISEGYE_SFTP_PASSWORD: ${{ secrets.ISEGYE_SFTP_PASSWORD }}
+          RELEASE_SHA: ${{ github.event.workflow_run.head_sha }}
+          TARGET_SLOT: ${{ needs.plan.outputs.slot }}
+          PRODUCTION_PAUSED: ${{ vars.PRODUCTION_PAUSED }}
+          ISEGYE_ALBUMS_PAUSED: ${{ vars.ISEGYE_ALBUMS_PAUSED }}
+        run: /tmp/slot-tools/bin/python scripts/melon_hosted_slot.py
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        if: always()
+        with: {name: 'melon-hosted-one-slot-${{ github.run_id }}', path: melon-slot-result.json, retention-days: 30, if-no-files-found: warn}

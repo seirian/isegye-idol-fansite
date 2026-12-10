@@ -20,6 +20,7 @@ import socket
 import stat
 import subprocess
 import sys
+import time
 
 import auth_routing as routing
 import inour_sftp as d
@@ -31,6 +32,7 @@ ACTIVE = ('in_progress', 'queued', 'waiting', 'pending', 'requested')
 MAX_CALLS = 30
 MAX_PAGES = 10
 MAX_JOBS = 100
+ACTIVE_LISTING_SETTLE_SECONDS = 12
 
 
 class GitHub:
@@ -166,6 +168,10 @@ def stable_active_listing(api, own):
                 raise
             api.active_listing_retry_used = True
             api.active_listing_retry_reason = str(exc)
+            # GitHub's filtered Actions index can briefly disagree with its own
+            # total_count. Let it settle once, then repeat the FULL strict sweep.
+            # Persistent ambiguity still fails closed; never infer missing runs.
+            time.sleep(ACTIVE_LISTING_SETTLE_SECONDS)
 
 
 def active_writers(api, self_run_id, expected_main):

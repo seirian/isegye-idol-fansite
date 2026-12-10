@@ -10,6 +10,7 @@ import re
 import socket
 import stat
 import sys
+import time
 import urllib.error
 import urllib.request
 from pathlib import Path
@@ -26,6 +27,39 @@ RID = re.compile(r'r[0-9a-f]{12}')
 
 class Stop(RuntimeError):
     pass
+
+def open_pre_auth_transport(paramiko, resources, *, connect_timeout=15, banner_timeout=15, auth_timeout=20):
+    """Bounded retry only for an SSH banner failure before host-key verification.
+
+    The caller verifies the pinned host key and authenticates exactly once
+    after this returns. Never retry credentials or remote mutations here.
+    Failed attempt sockets/transports are closed before another connection.
+    """
+    for attempt in range(2):
+        opened = []
+        try:
+            sock = socket.create_connection((HOST, PORT), timeout=connect_timeout)
+            opened.append(sock)
+            transport = paramiko.Transport(sock)
+            opened.append(transport)
+            transport.banner_timeout = banner_timeout
+            transport.auth_timeout = auth_timeout
+            transport.get_security_options().key_types = ('ssh-ed25519',)
+            transport.start_client(timeout=connect_timeout)
+        except BaseException as exc:
+            for resource in reversed(opened):
+                try:
+                    resource.close()
+                except Exception:
+                    pass
+            if (attempt == 0 and isinstance(exc, paramiko.SSHException)
+                    and str(exc).startswith('Error reading SSH protocol banner')):
+                time.sleep(2)
+                continue
+            raise
+        resources.extend(opened)
+        return transport
+    raise AssertionError('Unreachable pre-authentication retry state')
 
 def require(ok, message):
     if not ok:

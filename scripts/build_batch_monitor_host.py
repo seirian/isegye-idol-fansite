@@ -47,11 +47,30 @@ MANUAL_HOOK = """        // Separate capability worker and live-session administ
         }
 """
 
+ONE_SLOT_HOOK = """        if ($path === '/ops/melon-trial/one-slot') {
+            require_once $this->runtime.'/MelonOneSlot.php';
+            MelonOneSlot::serve($this->root); return;
+        }
+"""
+
+TRIAL72_HOOK = """        if ($path === '/ops/melon-trial/72h') {
+            require_once $this->runtime.'/Melon72h.php';
+            Melon72h::serve($this->root); return;
+        }
+"""
+# Historical single-slot review removes the entire capture hook block; its
+# original route and handler bytes remain identical.
+SLOT_HOOK = ONE_SLOT_HOOK + TRIAL72_HOOK
+
 def patched(source):
     original = readonly_patched(source)
     if original.count(LEGACY_HOOK) != 1:
         raise ValueError('Read-only monitor anchor changed')
-    return original.replace(LEGACY_HOOK, MANUAL_HOOK+LEGACY_HOOK, 1)
+    result = original.replace(LEGACY_HOOK, MANUAL_HOOK+LEGACY_HOOK, 1)
+    probe = (ROOT/'monitoring/melon_preflight_hook.php.inc').read_text()
+    if result.count(ANCHOR) != 1 or 'ISEGYE-MELON-WEB-PREFLIGHT' in result or 'Visibility::administratorOnly(' not in result[:result.index(ANCHOR)]:
+        raise ValueError('Preflight must follow existing access checks')
+    return result.replace(ANCHOR, probe+SLOT_HOOK+ANCHOR, 1)
 
 
 def main():
@@ -59,10 +78,9 @@ def main():
     out = ROOT/'auth-bundle'
     (out/'Gateway.php').write_text(patched((ROOT/'auth/Gateway.php').read_text()))
     (out/'BatchMonitor.php').write_bytes((ROOT/'monitoring/BatchMonitor.php').read_bytes())
-    for name in ('BatchManual.php','manual.js','manual.css'):
+    for name in ('BatchManual.php','manual.js','manual.css','MelonOneSlot.php','Melon72h.php'):
         (out/name).write_bytes((ROOT/'monitoring'/name).read_bytes())
-    files = {p.relative_to(out).as_posix():hashlib.sha256(p.read_bytes()).hexdigest()
-             for p in sorted(out.rglob('*')) if p.is_file() and p.name != 'manifest.json'}
+    files = {p.relative_to(out).as_posix():hashlib.sha256(p.read_bytes()).hexdigest() for p in sorted(out.rglob('*')) if p.is_file() and p.name != 'manifest.json'}
     runtime = 'g'+hashlib.sha256(json.dumps(files, sort_keys=True).encode()).hexdigest()[:12]
     (out/'manifest.json').write_text(json.dumps({'runtime':runtime,'files':files,'active':False,'personalDataIncluded':False},indent=2)+'\n')
     dist = ROOT/'monitoring-dist'

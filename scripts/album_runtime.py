@@ -170,11 +170,9 @@ def connection(password=None, progress=None):
         import paramiko
         from deploy_verified_albums import VerifiedTransferRemote
         progress['stage'] = 'connect'
-        sock = socket.create_connection((d.HOST, d.PORT), timeout=30); resources.append(sock)
-        transport = paramiko.Transport(sock); resources.append(transport)
         progress['stage'] = 'ssh_handshake'
-        transport.banner_timeout = 30; transport.auth_timeout = 30
-        transport.get_security_options().key_types = ('ssh-ed25519',); transport.start_client(timeout=30)
+        transport = d.open_pre_auth_transport(
+            paramiko, resources, connect_timeout=30, banner_timeout=30, auth_timeout=30)
         key = transport.get_remote_server_key()
         fingerprint = 'SHA256:'+base64.b64encode(hashlib.sha256(key.asbytes()).digest()).decode().rstrip('=')
         d.require(key.get_name() == 'ssh-ed25519' and fingerprint == d.FINGERPRINT, 'Host key mismatch')
