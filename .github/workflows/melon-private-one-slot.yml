@@ -2,10 +2,6 @@ name: Melon - one externally timed private capture (December trial)
 on:
   pull_request:
     paths: ['monitoring/MelonOneSlot.php','scripts/build_batch_monitor_host.py','scripts/melon_hosted_slot.py','tests/test_hosted_one_slot.py','.github/workflows/melon-private-one-slot.yml']
-  workflow_run:
-    workflows: ['Production - isolated inour SFTP deployment']
-    branches: [main]
-    types: [completed]
 permissions: {contents: read}
 jobs:
   review:

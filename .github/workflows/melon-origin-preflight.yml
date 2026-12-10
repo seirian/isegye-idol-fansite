@@ -3,10 +3,6 @@ on:
   pull_request:
     paths: ['.github/workflows/melon-origin-preflight.yml', 'monitoring/melon_preflight_hook.php.inc', 'scripts/check_melon_web_origin.py', 'scripts/build_batch_monitor_host.py', 'tests/test_melon_origin_preflight.py']
   workflow_dispatch:
-  workflow_run:
-    workflows: ['Production - isolated inour SFTP deployment']
-    types: [completed]
-    branches: [main]
 permissions:
   contents: read
 jobs:

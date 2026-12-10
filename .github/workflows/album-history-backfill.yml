@@ -1,8 +1,5 @@
 name: Albums - one-time verified release history repair
 on:
-  workflow_run:
-    workflows: ['Production - isolated inour SFTP deployment']
-    types: [completed]
   workflow_dispatch:
 permissions:
   contents: read

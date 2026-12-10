@@ -1,8 +1,5 @@
 name: Albums - verified Guyso peak reference migration
 on:
-  workflow_run:
-    workflows: ['Production - isolated inour SFTP deployment']
-    types: [completed]
   workflow_dispatch:
 permissions: {contents: read}
 concurrency:
