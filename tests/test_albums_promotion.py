@@ -24,7 +24,7 @@ class PromotionTests(unittest.TestCase):
   with self.assertRaises(ValueError):p.adapt('function songView(){}')
  def test_existing_schedules_unchanged(self):
   text=(ROOT/'.github/workflows/production.yml').read_text();self.assertNotIn('schedule:',text)
-  self.assertIn('branches: [main]',text)
+  self.assertNotIn('  push:',text);self.assertIn('workflow_dispatch:',text)
  def test_production_includes_all_preview_gateways(self):
   text=(ROOT/'.github/workflows/production.yml').read_text();self.assertIn('scripts/build_albums_host.py',text)
  def test_default_build_promotes_approved_albums(self):self.assertIn('scripts/promote_albums.py',(ROOT/'scripts/build.mjs').read_text())

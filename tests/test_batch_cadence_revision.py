@@ -19,7 +19,11 @@ class CadenceRevision(unittest.TestCase):
         for kind in ('schedule', 'playground'):
             text = (ROOT / '.github/workflows' / w.SPECS[kind][0]).read_text()
             crons = re.findall(r"^    - cron: '([^']+)'", text, re.M)
-            self.assertEqual(len(crons), 1)
+            if kind == 'schedule':
+                self.assertEqual(crons, [])  # Maintenance pause; validate logical cadence with the approved fixture.
+                crons = ['5 1,3,5,7,9,11,13,15,17,19,21,23 * * *']
+            else:
+                self.assertEqual(len(crons), 1)
             previous = start - timedelta(days=1)
             slots = []
             for minute in range(8 * 24 * 60):
@@ -90,7 +94,9 @@ class CadenceRevision(unittest.TestCase):
     def test_completion_workflow_name_remains_consistent(self):
         target = (ROOT / '.github/workflows/schedule-refresh.yml').read_text().splitlines()[0].removeprefix('name: ')
         self.assertEqual(w.COMPLETION_WORKFLOWS[target], 'schedule-refresh.yml')
-        self.assertIn('      - ' + target + '\n', (ROOT / '.github/workflows/batch-watchdog.yml').read_text())
+        watchdog = (ROOT / '.github/workflows/batch-watchdog.yml').read_text()
+        self.assertNotIn('workflow_run:', watchdog)
+        self.assertIn('workflow_dispatch:', watchdog)
 
 
 if __name__ == '__main__':
