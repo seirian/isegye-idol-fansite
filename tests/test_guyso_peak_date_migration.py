@@ -108,9 +108,10 @@ class MigrationTests(unittest.TestCase):
 
     def test_workflow_gates_follow_successful_deployment(self):
         text = (ROOT/'.github/workflows/guyso-peak-dates-migration.yml').read_text()
-        for required in ('workflow_run:', "conclusion == 'success'", "head_branch == 'main'",
+        for required in ('workflow_dispatch:', "conclusion == 'success'", "head_branch == 'main'",
                 '[guyso-peak-dates-20261118]', 'group: isegye-inour-production', 'PRODUCTION_PAUSED', 'ISEGYE_ALBUMS_PAUSED'):
             self.assertIn(required, text)
+        self.assertNotIn('workflow_run:', text)
         self.assertNotIn('cron:', text)
 
 
