@@ -1,7 +1,6 @@
 name: Production - isolated inour SFTP deployment
 on:
-  push:
-    branches: [main]
+  # Maintenance reset 2026-12-10: manual-only until independently reapproved.
   workflow_dispatch:
 permissions:
   contents: read

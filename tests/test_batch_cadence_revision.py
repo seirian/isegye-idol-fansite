@@ -19,7 +19,9 @@ class CadenceRevision(unittest.TestCase):
         for kind in ('schedule', 'playground'):
             text = (ROOT / '.github/workflows' / w.SPECS[kind][0]).read_text()
             crons = re.findall(r"^    - cron: '([^']+)'", text, re.M)
-            self.assertEqual(len(crons), 1)
+            self.assertEqual(crons, [])  # Writer schedules are suspended during maintenance.
+            crons = {'schedule': ['5 1,3,5,7,9,11,13,15,17,19,21,23 * * *'],
+                     'playground': ['0 23 * * *']}[kind]  # Historical cadence fixture only.
             previous = start - timedelta(days=1)
             slots = []
             for minute in range(8 * 24 * 60):
@@ -80,7 +82,7 @@ class CadenceRevision(unittest.TestCase):
     def test_no_extra_playground_auto_triggers_or_source_check_dispatch(self):
         workflow = (ROOT / '.github/workflows/playground-daily.yml').read_text()
         triggers = workflow.split('on:\n', 1)[1].split('permissions:', 1)[0]
-        self.assertEqual(re.findall(r'^  ([a-z_]+):', triggers, re.M), ['schedule', 'workflow_dispatch'])
+        self.assertEqual(re.findall(r'^  ([a-z_]+):', triggers, re.M), ['workflow_dispatch'])
         source_check = (ROOT / '.github/workflows/playground-bank-checks.yml').read_text()
         self.assertNotIn('/dispatches', source_check)
         self.assertNotIn('actions: write', source_check)
@@ -90,7 +92,9 @@ class CadenceRevision(unittest.TestCase):
     def test_completion_workflow_name_remains_consistent(self):
         target = (ROOT / '.github/workflows/schedule-refresh.yml').read_text().splitlines()[0].removeprefix('name: ')
         self.assertEqual(w.COMPLETION_WORKFLOWS[target], 'schedule-refresh.yml')
-        self.assertIn('      - ' + target + '\n', (ROOT / '.github/workflows/batch-watchdog.yml').read_text())
+        watchdog = (ROOT / '.github/workflows/batch-watchdog.yml').read_text()
+        self.assertNotIn('workflow_run:', watchdog)
+        self.assertIn('workflow_dispatch:', watchdog)
 
 
 if __name__ == '__main__':

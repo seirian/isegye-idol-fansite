@@ -191,19 +191,17 @@ class Reliability(unittest.TestCase):
             self.assertEqual(json.loads((Path(d)/'batch-watchdog.json').read_text())['state'],'paused')
             api.assert_not_called()
 
-    def test_workflow_keeps_cron_lock_main_checkout_and_no_secrets(self):
+    def test_workflow_is_manual_only_during_maintenance_and_preserves_security(self):
         text=(ROOT/'.github/workflows/batch-watchdog.yml').read_text()
-        self.assertIn("cron: '12,32,52 * * * *'",text)
-        self.assertIn('workflow_run:',text)
-        self.assertIn('types: [completed]',text)
-        self.assertIn('branches: [main]',text)
+        self.assertNotIn('cron:',text)
+        self.assertNotIn('workflow_run:',text)
+        self.assertNotIn('  push:',text)
+        self.assertIn('workflow_dispatch:',text)
         self.assertIn('group: isegye-batch-watchdog',text)
         self.assertNotIn('group: isegye-inour-production',text)
         self.assertNotIn('secrets.',text)
         self.assertIn('with: {ref: main, persist-credentials: false}',text)
-        triggers=text.split('  workflow_run:',1)[1].split('  push:',1)[0]
-        self.assertNotIn('Batches - verified outcome recovery watchdog',triggers)
-        self.assertNotIn('pull_request',triggers)
+
 
 
 class CompletionTrust(unittest.TestCase):

@@ -1,7 +1,6 @@
 name: Playground - daily verified question bank
 on:
-  schedule:
-    - cron: '0 23 * * *' # daily 08:00 Asia/Seoul, UTC previous day
+  # Maintenance reset 2026-12-10: automatic writes suspended.
   workflow_dispatch:
 permissions:
   contents: read
