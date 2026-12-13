@@ -34,3 +34,7 @@
 - 새 보고 필드: recoveryInspection, albumArchiveInspection, captureMissingAfterIndependent. captureMissingAfter는 두 경로 이후에도 남은 48시간 공백을 나타낸다. 목록 제한, 실패, 남은 공백이 없는 것, 실제 원본 미수집, 운영 게시 미완료는 서로 다르다. 독립 관측 목록의 기존 페이지/후보 한도 및 소스 검증은 유지한다.
 - 회귀 테스트: test_album_hourly_recovery_priority.py. 기존 공개 차트와 스냅샷 검증 외에 원본 우선순위, 보조 목록 실패 후 증거 보존, 전체 예산 소진, 야간 경계, 정확한 attempt 검증 및 유효 관측 불변을 검사한다. 실제 운영 정상화는 별도의 허용 시간 단일 게시, 원본/회차, verifiedReadback 및 잠금 반환 증거로 확인한다.
 
+### 공개 출처 PR 검증의 야간 정책
+
+- PR #202의 첫 공개 출처 검사 49134530807/1에서 12/14 01:31 KST의 `daily_albums.py`는 정상적으로 paused를 반환했지만 다음 `--check`가 오래된 스냅샷을 최신 자료로 검증해 실패했다. 이 오류는 기존 운영 잠금 사고나 실제 새 멜론 응답 오류로 분류하지 않는다.
+- `album_source_validation.py`는 기존 PR 전용 검증 단계마다 실제 허용 시간을 확인하고, 기존 subprocess 시간 한도 및 야간 경계를 사용한다. 계획된 중지에서는 `deferred_night_pause` / `liveValidated=false`를 산출물과 요약에 기록하고, 이미 시작한 명령의 오류는 실패로 보존한다. 모든 실제 공개 출처 수집 및 기존 엄격한 `--check`를 성공해야만 `live_verified`다. 야간 보류를 성공한 원본 관측/검증 또는 병합 승인으로 사용하지 않는다. 다음 허용 시간에 현재 후보의 실제 출처 검증을 1회 별도 확인한다. 기존 PR 트리거 외 신규 cron/dispatch/운영 쓰기 없음.
