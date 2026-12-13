@@ -25,3 +25,12 @@
 - 보존 기간은 차트 관측 최근 30일, 캡처 아티팩트 30일이며, 확인되지 않은 순위는 계속 공백으로 표시한다.
 
 관련 구현: `.github/workflows/melon-chart-capture.yml`, `scripts/album_chart_capture.py`, `scripts/album_capture_recovery.py`, `scripts/album_observation_archive.py`, `tests/test_album_chart_capture.py`.
+
+## 2026-12-14 R-05 정비 후보: 독립 원본 우선 복구
+
+- #201 이후 독립 멜론 관측의 기존 cron만 유지하며 앨범 게시 및 기존 복구기/시험은 수동 전용 또는 중지 상태를 유지한다. 이 변경은 예약 재활성화, 인아워넷 쓰기, 원본 생성 또는 별도 수집 서비스 도입이 아니다.
+- 복원된 운영 스냅샷의 기존 유효 관측점은 계속 우선한다. 48시간 누락을 조사할 때 독립적인 전체 차트 증거를 먼저 확인하고, 같은 120초의 요청 시작 예산에서 남은 시간으로 기존 앨범 스냅샷(첫 목록 페이지, 최대 40개)을 보조 검사한다. 이전 구현은 앨범 목록/후보가 먼저 예산을 사용하거나 목록 오류로 독립 원본 검사 자체를 건너뛸 수 있었다. 실제 모든 장애가 그 원인이라는 뜻은 아니다.
+- 네트워크 요청 시작 전 현재 허용 시간 및 공유 deadline 확인, HTTP timeout 상한을 남은 예산으로 제한한다(소켓 읽기 완료의 절대 시간 보장은 아님). 새 읽기 요청을 위한 예산이 소진되거나 야간 경계에 도달하면 남은 후보를 미검사로 남긴다. 독립 원본과 보조 목록의 오류를 분리하고 이전 단계의 검증된 관측을 보존한다. 기존 스냅샷의 run ID 및 artifact 이름의 attempt를 정확한 완료 attempt API와 대조하고 ZIP 크기·해시·기존 출처 검사를 유지한다.
+- 새 보고 필드: recoveryInspection, albumArchiveInspection, captureMissingAfterIndependent. captureMissingAfter는 두 경로 이후에도 남은 48시간 공백을 나타낸다. 목록 제한, 실패, 남은 공백이 없는 것, 실제 원본 미수집, 운영 게시 미완료는 서로 다르다. 독립 관측 목록의 기존 페이지/후보 한도 및 소스 검증은 유지한다.
+- 회귀 테스트: test_album_hourly_recovery_priority.py. 기존 공개 차트와 스냅샷 검증 외에 원본 우선순위, 보조 목록 실패 후 증거 보존, 전체 예산 소진, 야간 경계, 정확한 attempt 검증 및 유효 관측 불변을 검사한다. 실제 운영 정상화는 별도의 허용 시간 단일 게시, 원본/회차, verifiedReadback 및 잠금 반환 증거로 확인한다.
+
