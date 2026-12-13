@@ -1,11 +1,7 @@
 name: Batches - administrator manual request worker
 on:
-  schedule:
-    - cron: '2,7,12,17,22,27,32,37,42,47,52,57 * * * *'
+  # Maintenance reset 2026-12-10: manual-only until independently reapproved.
   workflow_dispatch:
-  push:
-    branches: [main]
-    paths: [.github/workflows/batch-manual.yml, scripts/batch_manual_worker.py]
 permissions:
   contents: read
   actions: write

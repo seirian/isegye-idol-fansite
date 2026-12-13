@@ -1,17 +1,9 @@
 name: Batches - guarded external watchdog wakeup
 on:
+  # Maintenance reset 2026-12-10: manual-only until independently reapproved.
   workflow_dispatch:
   # Seed a rerunnable, fixed-purpose job without adding a clock schedule.
   # First attempts from these automatic events are audit-only.
-  push:
-    branches: [main]
-    paths:
-      - .github/workflows/batch-watchdog-wakeup.yml
-      - scripts/batch_watchdog_wakeup.py
-  workflow_run:
-    workflows: [Content - verified channel video catalog]
-    types: [completed]
-    branches: [main]
 permissions:
   contents: read
   actions: write

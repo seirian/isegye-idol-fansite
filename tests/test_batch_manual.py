@@ -155,7 +155,7 @@ class WorkerPolicy(unittest.TestCase):
     def test_no_completed_workflow_wakes_the_manual_worker(self):
         config=(ROOT/'.github/workflows/batch-manual.yml').read_text()
         self.assertNotIn('workflow_run:',config)
-        self.assertIn("cron: '2,7,12,17,22,27,32,37,42,47,52,57 * * * *'",config)
+        self.assertNotIn('cron:', config)
         self.assertIn('workflow_dispatch:',config)
 
     def test_unexpected_completion_event_cannot_contact_control_queue(self):

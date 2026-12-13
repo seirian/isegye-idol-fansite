@@ -76,7 +76,9 @@ class ProductionPolicy(unittest.TestCase):
     def test_main_workflow_preserves_read_only_and_shared_lock(self):
         text=(ROOT/'.github/workflows/batch-monitoring.yml').read_text()
         self.assertIn('permissions:\n  contents: read\n  actions: read',text)
-        self.assertIn("cron: '7,17,27,37,47,57 * * * *'",text)
+        self.assertNotIn('cron:', text)
+        self.assertNotIn('workflow_run:', text)
+        self.assertIn('workflow_dispatch:', text)
         self.assertIn('group: isegye-inour-production',text)
         self.assertIn('cancel-in-progress: false',text)
         self.assertIn("github.ref == 'refs/heads/main'",text)

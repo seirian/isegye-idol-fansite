@@ -1,12 +1,6 @@
 name: Production lock - audit first, explicitly rerun to recover
 on:
-  push:
-    branches: [main]
-    paths:
-      - .github/workflows/production-lock-recovery.yml
-      - scripts/production_lock.py
-      - scripts/recover_production_lock.py
-      - scripts/production_lock_recovery_request.py
+  # Maintenance reset 2026-12-10: manual-only until independently reapproved.
   workflow_dispatch:
     inputs:
       allow_recovery_on_rerun:

@@ -1,23 +1,9 @@
 name: Batches - verified outcome recovery watchdog
 on:
-  schedule:
-    - cron: '12,32,52 * * * *'
+  # Maintenance reset 2026-12-10: manual-only until independently reapproved.
   workflow_dispatch:
   # Completion is a second wake-up path, not a guarantee of clock delivery.
   # Never include this watchdog or PR validation workflows here.
-  workflow_run:
-    workflows:
-      - Albums - hourly verified metadata and chart refresh
-      - Melon charts - independent lightweight evidence capture
-      - Schedule - every 2 hours permitted-source refresh
-      - Production - isolated inour SFTP deployment
-    types: [completed]
-    branches: [main]
-  push:
-    branches: [main]
-    paths:
-      - .github/workflows/batch-watchdog.yml
-      - scripts/batch_watchdog.py
 permissions:
   contents: read
   actions: write
