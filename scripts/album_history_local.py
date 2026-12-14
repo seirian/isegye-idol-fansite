@@ -46,10 +46,14 @@ def require(ok, reason):
         raise ValueError(reason)
 
 
-def command(*args):
+def command_bytes(*args):
     result = subprocess.run(args, cwd=repair.ROOT, capture_output=True, timeout=20)
     require(result.returncode == 0 and len(result.stdout) <= 1_000_000, 'Local prerequisite unavailable')
-    return result.stdout.decode('utf-8').strip()
+    return result.stdout
+
+
+def command(*args):
+    return command_bytes(*args).decode('utf-8').strip()
 
 
 def local_identity(commit):
@@ -62,6 +66,30 @@ def local_identity(commit):
             and not command('git','status','--porcelain','--untracked-files=all'),
             'Fresh clean exact approved main checkout required')
     require(all(os.getenv(k) != 'true' for k in PAUSES), 'Local pause active')
+    # On Windows a clean status can still hide CRLF conversion. Verify exact
+    # raw Git blobs of local execution modules and the fixed manifest.
+    import hashlib
+    tree = command_bytes('git','ls-tree','-rz',commit,'--','scripts','catalog').split(b'\0')
+    verified = set()
+    for raw in tree:
+        if not raw:
+            continue
+        meta,name = raw.decode('utf-8').split('\t',1)
+        mode,kind,sha = meta.split()
+        if not (name.endswith('.py') or name == 'catalog/album-history-repair-20261214.json'):
+            continue
+        path = repair.ROOT/name
+        require(kind == 'blob' and mode in ('100644','100755') and path.is_file()
+                and not path.is_symlink() and path.stat().st_size <= 2_000_000,
+                'Unsafe local execution source')
+        content = path.read_bytes()
+        blob = hashlib.sha1(b'blob '+str(len(content)).encode()+b'\0'+content).hexdigest()
+        require(blob == sha, 'Local execution bytes differ from the reviewed Git blob')
+        verified.add(name)
+    require({'scripts/album_history_local.py','scripts/album_history_repair.py',
+             'scripts/album_runtime.py','scripts/production_lock.py',
+             'catalog/album-history-repair-20261214.json'} <= verified,
+            'Incomplete local execution source inventory')
 
 
 class Reader:
@@ -294,6 +322,7 @@ def local_apply(remote,scope,scope_sha,captures,commit,approved,gate,report):
     permit_id = gate.permit['runId']
     marker = runtime.DIR+f'/.history-repair-local-{permit_id}-consumed.json'
     require(remote.info(marker) is None, 'Reservation already consumed')
+    gate.check(commit)
     report.update(stage='production_fence',remoteWrites=True,productionFenceAttempted=True,
                   productionFenceReleased=False, reservationConsumed=False)
     fence = None
@@ -305,6 +334,8 @@ def local_apply(remote,scope,scope_sha,captures,commit,approved,gate,report):
         locked,old,new = repair.plan(remote,scope,scope_sha,captures,commit,production_fence=fence)
         require(locked == evidence and old == before and new == after and remote.info(marker) is None,
                 'Evidence or reservation changed under fence')
+        gate.check(commit)
+        runtime.active(remote,production_fence=fence)
         marker_bytes = repair.encoded({'schemaVersion':1,'reservationRunId':permit_id,
                      'commit':commit,'approval':report['approvedLocalAuditDigest']})
         remote.new(marker,marker_bytes)
@@ -385,6 +416,8 @@ def main():
         gate.check(commit,margin=START_MARGIN)
         approved = None
         if args.mode == 'apply':
+            require(args.audit_report.is_file() and not args.audit_report.is_symlink()
+                    and 0 < args.audit_report.stat().st_size <= MAX_REPORT,'Unsafe local audit report')
             raw = args.audit_report.read_bytes()
             approved = review_local_audit(raw,args.audit_digest,commit,factory(),now())
             require(approved['reservation']['runId'] != args.reservation,'Distinct apply reservation required')
@@ -394,7 +427,10 @@ def main():
         captures = repair.read_sources(scope,folder/'sources',now())
         gate.check(commit,margin=START_MARGIN)
         # No password in argv, environment, file, GitHub API or output.
-        password = getpass.getpass('Inournet SFTP password (local only): ')
+        import warnings
+        with warnings.catch_warnings():
+            warnings.simplefilter('error',getpass.GetPassWarning)
+            password = getpass.getpass('Inournet SFTP password (local only): ')
         gate.check(commit,margin=START_MARGIN)
         report['stage'] = 'connect'
         progress = {}

@@ -39,12 +39,19 @@ def active(remote, *, production_fence=None):
         fence = production_fence
         d.require(isinstance(fence, locks.HeldLock) and fence.path == locks.LOCK
                   and not fence.released and fence.owner.get('ref') == 'local'
-                  and fence.owner.get('runId') is None
+                  and fence.owner.get('runId') is None and fence.owner.get('runAttempt') is None
+                  and fence.owner.get('workflowRef') == 'local' and fence.owner.get('repository') == locks.REPO
+                  and re.fullmatch(r'[0-9a-f]{40}', fence.owner.get('commit') or '')
                   and fence.owner.get('purpose') == 'local_album_history_repair'
                   and fence.raw == locks.encoded(fence.owner),
                   'Invalid local production fence')
         remote.directory(locks.LOCK)
-        d.require(remote.read(locks.LOCK+'/'+locks.OWNER_NAME) == fence.raw,
+        import stat
+        directory, marker = remote.info(locks.LOCK), remote.info(locks.LOCK+'/'+locks.OWNER_NAME)
+        d.require(directory is not None and stat.S_IMODE(directory.st_mode) == 0o700
+                  and marker is not None and stat.S_ISREG(marker.st_mode)
+                  and stat.S_IMODE(marker.st_mode) == 0o600
+                  and remote.read(locks.LOCK+'/'+locks.OWNER_NAME) == fence.raw,
                   'Local production fence ownership changed')
     router = remote.read(d.ROOT+'/.htaccess'); rid, gated = routing.release_of(router)
     d.require(gated, 'Existing access gate required')

@@ -42,3 +42,5 @@
 - 로컬 실행은 Windows의 허용시간 및 10분 시작 여유, 60초 종료 여유를 검사하고 remote 호출마다 남은 시간을 확인한다. 시간 초과/강제 종료 이후 임의 삭제하지 않는다. journal은 LOCALAPPDATA 아래 별도 예약 ID 디렉터리에 report와 원본 공개 capture ZIP만 보존한다. gated feed 원문/비밀/잠금 token을 출력·업로드하지 않는다. 원격 게시 전 별도 승인 필요.
 - 운영자가 검토 후 정확한 병합 SHA와 main CI ID로 신규 수동 예약을 실행할 때만 `python -B scripts/album_history_local.py audit --expected-main <sha> --ci-run <id> --reservation <run-id>`를 사용할 수 있다. 별도 승인 전 apply 명령을 실행하지 않는다. Python 3.11+ (기존 pinned beautifulsoup4==4.14.3, pillow==11.3.0, paramiko==5.0.0, PyYAML==6.0.3), Git/gh가 필요하다. 새 clean clone 사용, 가상환경과 report는 checkout 외부에 유지. 예약이 완료됐거나 실패했으면 같은 예약을 재실행하지 않는다.
 - 합성 remote 및 API tests만 실행하는 PR 검증 범위. 현재 실제 운영 감사/게시/예약 활성화 없음. 사용자 승인 및 최신 CI 통과 이전 main 병합 금지.
+
+추가 안전 경계: Windows clean checkout의 CRLF 변환/로컬 소스 변경을 탐지하기 위해 scripts의 Python 파일과 고정 manifest 실제 bytes를 Git tree blob SHA와 대조한다. 새 clone에는 core.autocrlf=false를 사용한다. getpass의 입력 에코 fallback은 거부한다. root fence 취득 직전과 예약 소비 marker 직전의 최신 예약 확인, 정확한 local owner/commit/ref/권한(0700/0600) 재검증을 추가했다. 기존 normal Actions 경로는 여전히 root lock 존재만으로 중단한다. 

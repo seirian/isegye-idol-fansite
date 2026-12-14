@@ -2,6 +2,8 @@
 from datetime import datetime, timedelta, timezone
 from io import BytesIO
 from pathlib import Path
+from types import SimpleNamespace
+import stat
 import json
 import sys
 import unittest
@@ -133,6 +135,7 @@ class LocalApply(unittest.TestCase):
         self.enterContext(patch.object(local,'now',return_value=AT+timedelta(minutes=1)))
         self.plan=self.enterContext(patch.object(repair,'plan',return_value=(self.ev,self.before,self.after)))
         self.acquire=self.enterContext(patch.object(locks,'acquire',return_value=self.fence))
+        self.active=self.enterContext(patch.object(runtime,'active'))
         self.release=self.enterContext(patch.object(locks,'release',side_effect=lambda r,f:self.report.update(productionLock={'state':'released'})))
         self.private=self.enterContext(patch.object(repair,'private_bytes'))
         self.observe=self.enterContext(patch.object(repair,'observe',return_value=(self.after,{},self.ev['protected'])))
@@ -163,11 +166,24 @@ class LocalApply(unittest.TestCase):
         self.acquire.assert_not_called()
 
     def test_lost_reservation_preserves_fence(self):
-        self.gate.check.side_effect=[None,ValueError('lost')]
+        self.gate.check.side_effect=[None,None,ValueError('lost')]
         with self.assertRaises(ValueError):self.execute()
         self.apply.assert_not_called()
         self.release.assert_not_called()
         self.assertTrue(self.report['productionFenceRetainedOrUnknown'])
+
+    def test_lost_reservation_before_fence_never_writes(self):
+        self.gate.check.side_effect=[None,ValueError('lost before fence')]
+        with self.assertRaises(ValueError):self.execute()
+        self.acquire.assert_not_called()
+        self.remote.new.assert_not_called()
+
+    def test_lost_fence_before_marker_never_calls_album_transaction(self):
+        self.active.side_effect=ValueError('owner changed')
+        with self.assertRaises(ValueError):self.execute()
+        self.remote.new.assert_not_called()
+        self.apply.assert_not_called()
+        self.release.assert_not_called()
 
     def test_uncertain_album_transaction_never_releases_fence(self):
         self.apply.side_effect=IOError('uncertain')
@@ -180,6 +196,42 @@ class LocalApply(unittest.TestCase):
         with self.assertRaises(ValueError):self.execute()
         self.release.assert_not_called()
         self.assertTrue(self.report['productionFenceRetainedOrUnknown'])
+
+
+class RuntimeFence(unittest.TestCase):
+    def setUp(self):
+        self.remote=Mock()
+        self.remote.info.side_effect=lambda p: None if p==locks.RECOVERY_LOCK else SimpleNamespace(st_mode=stat.S_IFDIR|0o700 if p==locks.LOCK else stat.S_IFREG|0o600)
+        self.owner={'ref':'local','repository':locks.REPO,'runId':None,'runAttempt':None,
+                    'workflowRef':'local','commit':SHA,'purpose':'local_album_history_repair'}
+        self.fence=locks.HeldLock(locks.LOCK,self.owner,locks.encoded(self.owner))
+        import inour_sftp as d
+        def read(path):
+            if path==d.ROOT+'/.isegye-owner':return d.OWNER
+            if path==locks.LOCK+'/'+locks.OWNER_NAME:return self.fence.raw
+            if path==d.ROOT+'/.htaccess':return b'router'
+            return b'{"dailyAlbums":{"schemaVersion":1,"catalogTrackIds":["x"]}}'
+        self.remote.read.side_effect=read
+        self.enterContext(patch.object(runtime.routing,'release_of',return_value=('rfixture',True)))
+        self.enterContext(patch('album_releases.load_catalog',return_value={'songs':[{'id':'x'}]}))
+
+    def test_normal_actions_path_still_refuses_production_lock(self):
+        with self.assertRaises(runtime.d.Stop):runtime.active(self.remote)
+
+    def test_exact_owned_local_fence_allows_only_scoped_active_check(self):
+        self.assertEqual(runtime.active(self.remote,production_fence=self.fence)[1],'rfixture')
+
+    def test_foreign_changed_or_released_fence_refused(self):
+        self.fence.released=True
+        with self.assertRaises(runtime.d.Stop):runtime.active(self.remote,production_fence=self.fence)
+        self.fence.released=False
+        self.fence.owner['purpose']='other'
+        with self.assertRaises(runtime.d.Stop):runtime.active(self.remote,production_fence=self.fence)
+
+    def test_bad_marker_mode_refused(self):
+        original=self.remote.info.side_effect
+        self.remote.info.side_effect=lambda p: SimpleNamespace(st_mode=stat.S_IFREG|0o644) if p==locks.LOCK+'/'+locks.OWNER_NAME else original(p)
+        with self.assertRaises(runtime.d.Stop):runtime.active(self.remote,production_fence=self.fence)
 
 if __name__ == '__main__':
     unittest.main()
