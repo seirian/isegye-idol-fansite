@@ -1,0 +1,63 @@
+name: Album history - reviewed finite repair (manual only)
+on:
+  workflow_dispatch:
+    inputs:
+      mode:
+        description: 'audit is read-only; apply requires a separately approved immutable audit'
+        type: choice
+        options: [audit, apply]
+        default: audit
+        required: true
+      audit_artifact_id:
+        description: 'Exact ready audit artifact ID (apply only)'
+        type: string
+        default: '0'
+        required: true
+      audit_digest:
+        description: 'Exact SHA-256 ZIP digest including sha256: prefix (apply only)'
+        type: string
+        default: ''
+permissions:
+  contents: read
+  actions: read
+concurrency:
+  group: isegye-inour-production
+  cancel-in-progress: false
+  queue: max
+jobs:
+  repair:
+    if: github.repository == 'seirian/isegye-idol-fansite' && github.ref == 'refs/heads/main' && github.run_attempt == 1
+    runs-on: ubuntu-24.04
+    environment: production
+    timeout-minutes: 15
+    env:
+      REPAIR_MODE: ${{ inputs.mode }}
+      APPROVED_AUDIT_ID: ${{ inputs.audit_artifact_id }}
+      APPROVED_AUDIT_DIGEST: ${{ inputs.audit_digest }}
+      PRODUCTION_PAUSED: ${{ vars.PRODUCTION_PAUSED }}
+      ISEGYE_ALBUMS_PAUSED: ${{ vars.ISEGYE_ALBUMS_PAUSED }}
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with: {persist-credentials: false}
+      - name: Install isolated pinned readers and existing SFTP transport
+        run: |
+          python -m venv /tmp/album-history-repair
+          /tmp/album-history-repair/bin/pip install beautifulsoup4==4.14.3 pillow==11.3.0 paramiko==5.0.0
+      - name: Verify exact reviewed artifacts and audit approval without SFTP credentials
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          /tmp/album-history-repair/bin/python scripts/album_history_repair.py prepare --mode "$REPAIR_MODE" --audit-id "$APPROVED_AUDIT_ID" --audit-digest "$APPROVED_AUDIT_DIGEST"
+      - name: Audit existing feed or publish only the exact approved history candidate
+        env:
+          ISEGYE_SFTP_PASSWORD: ${{ secrets.ISEGYE_SFTP_PASSWORD }}
+        run: /tmp/album-history-repair/bin/python scripts/album_history_repair.py execute --mode "$REPAIR_MODE" --audit-id "$APPROVED_AUDIT_ID" --audit-digest "$APPROVED_AUDIT_DIGEST"
+      - name: Preserve bounded audit or publication evidence only
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: album-history-repair-${{ github.run_id }}-${{ github.run_attempt }}
+          path: album-history-repair-report.json
+          retention-days: 30
+          if-no-files-found: warn
