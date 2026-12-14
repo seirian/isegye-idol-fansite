@@ -3,18 +3,18 @@ on:
   workflow_dispatch:
     inputs:
       mode:
-        description: 'audit is read-only; apply requires a separately approved immutable audit'
+        description: 'audit/apply use Actions; local-audit/local-apply reserve the shared queue only'
         type: choice
-        options: [audit, apply]
+        options: [audit, apply, local-audit, local-apply]
         default: audit
         required: true
       audit_artifact_id:
-        description: 'Exact ready audit artifact ID (apply only)'
+        description: 'Exact ready audit artifact ID (Actions apply only; local modes require 0)'
         type: string
         default: '0'
         required: true
       audit_digest:
-        description: 'Exact SHA-256 ZIP digest including sha256: prefix (apply only)'
+        description: 'Actions apply: audit ZIP digest; local-apply: exact local audit report digest; otherwise empty'
         type: string
         default: ''
 permissions:
@@ -26,7 +26,7 @@ concurrency:
   queue: max
 jobs:
   repair:
-    if: github.repository == 'seirian/isegye-idol-fansite' && github.ref == 'refs/heads/main' && github.run_attempt == 1
+    if: github.repository == 'seirian/isegye-idol-fansite' && github.ref == 'refs/heads/main' && github.run_attempt == 1 && (inputs.mode == 'audit' || inputs.mode == 'apply')
     runs-on: ubuntu-24.04
     environment: production
     timeout-minutes: 15
@@ -61,3 +61,52 @@ jobs:
           path: album-history-repair-report.json
           retention-days: 30
           if-no-files-found: warn
+
+  local-reservation:
+    name: Reserve local history writer queue
+    if: github.repository == 'seirian/isegye-idol-fansite' && github.ref == 'refs/heads/main' && github.run_attempt == 1 && (inputs.mode == 'local-audit' || inputs.mode == 'local-apply')
+    runs-on: ubuntu-24.04
+    environment: production
+    timeout-minutes: 18
+    steps:
+      - name: Validate explicit local reservation without hosting credentials
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPAIR_MODE: ${{ inputs.mode }}
+          APPROVED_AUDIT_ID: ${{ inputs.audit_artifact_id }}
+          APPROVED_AUDIT_DIGEST: ${{ inputs.audit_digest }}
+          PRODUCTION_PAUSED: ${{ vars.PRODUCTION_PAUSED }}
+          ISEGYE_ALBUMS_PAUSED: ${{ vars.ISEGYE_ALBUMS_PAUSED }}
+        run: |
+          test "$PRODUCTION_PAUSED" != true
+          test "$ISEGYE_ALBUMS_PAUSED" != true
+          test "$(gh api --method GET repos/seirian/isegye-idol-fansite/git/ref/heads/main --jq .object.sha)" = "$GITHUB_SHA"
+          python - <<'PY'
+          import json, os, re
+          from datetime import datetime, timedelta, timezone
+          from pathlib import Path
+          at = datetime.now(timezone.utc)
+          local = at.astimezone(timezone(timedelta(hours=9)))
+          end = (local if local.hour == 0 else local+timedelta(days=1)).replace(hour=1,minute=0,second=0,microsecond=0)
+          assert not 1 <= local.hour < 7 and (end-local).total_seconds() >= 1200
+          mode = os.environ['REPAIR_MODE']
+          digest = os.environ['APPROVED_AUDIT_DIGEST']
+          assert os.environ['APPROVED_AUDIT_ID'] == '0'
+          assert mode in ('local-audit','local-apply')
+          assert (not digest if mode == 'local-audit' else re.fullmatch(r'sha256:[0-9a-f]{64}', digest))
+          assert re.fullmatch('[0-9a-f]{40}', os.environ['GITHUB_SHA'])
+          result = {'schemaVersion':1,'kind':'local_history_reservation','mode':mode,
+                    'runId':int(os.environ['GITHUB_RUN_ID']),'runAttempt':1,
+                    'commit':os.environ['GITHUB_SHA'],'issuedAt':at.isoformat(),
+                    'approvedLocalAuditDigest':digest,'remoteWrites':False,'holdSeconds':900}
+          Path('album-history-local-permit.json').write_text(json.dumps(result,sort_keys=True)+'\n',encoding='utf-8')
+          PY
+      - name: Publish reservation evidence only
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: album-history-local-permit-${{ github.run_id }}-1
+          path: album-history-local-permit.json
+          if-no-files-found: error
+          retention-days: 30
+      - name: Hold local writer reservation
+        run: sleep 900
