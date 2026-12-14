@@ -158,8 +158,10 @@ def collection_failure(data, source_health, current):
         observed = {kind: clock(charts[kind]['updatedAt']) for kind in KINDS}
         lagging = [kind for kind in KINDS if observed[kind] < due]
         valid_delay = (bool(lagging) and all(stamp == slot(stamp) and
-                       timedelta(0) <= due-stamp <= timedelta(hours=1)
+                       allowed(stamp) and timedelta(0) <= due-stamp <= timedelta(hours=1)
                        for stamp in observed.values()) and
+                       all(observed[kind].isoformat() not in current['charts'][kind]['missingSlots']
+                           for kind in lagging) and
                        all(current['charts'][kind]['current'] for kind in KINDS
                            if kind not in lagging))
     except (ValueError, TypeError, KeyError, AttributeError):

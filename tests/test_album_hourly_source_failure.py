@@ -91,6 +91,12 @@ class AlbumSourceFailurePolicy(unittest.TestCase):
             doc = candidate(HOUR+timedelta(hours=offset))
             self.assertFalse(hourly.collection_failure(doc, complete(), hourly.coverage(doc, AT))['retryable'])
 
+    def test_previous_hour_with_missing_points_is_not_verified_delay(self):
+        doc = candidate(HOUR-timedelta(hours=1))
+        doc['tracks']['x']['charts'][hourly.KINDS[0]] = []
+        result = hourly.collection_failure(doc, complete(), hourly.coverage(doc, AT))
+        self.assertFalse(result['retryable'])
+
     def test_current_source_with_missing_points_is_not_delay(self):
         doc = candidate()
         doc['tracks']['x']['charts'][hourly.KINDS[0]] = []
