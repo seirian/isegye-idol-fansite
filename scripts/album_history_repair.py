@@ -340,7 +340,7 @@ def store_backup(remote, before, report):
     return path
 
 
-def replace_private(remote, data, expected, report):
+def replace_private(remote, data, expected, report, *, before_rename=None):
     """Stage private bytes before atomic rename; never expose a 0644 live feed.
 
     The parent is the verified 0700 owned album directory. The existing
@@ -355,6 +355,8 @@ def replace_private(remote, data, expected, report):
     remote.new(temporary, data)
     remote.s.chmod(temporary, 0o600)
     private_bytes(remote, temporary, data)
+    if before_rename is not None:
+        before_rename()
     require(remote.read(path) == expected, 'Concurrent feed change')
     remote.s.posix_rename(temporary, path)
     require(remote.info(temporary) is None, 'Staged file still present')
@@ -386,6 +388,21 @@ def apply(remote, scope, scope_sha, captures, commit, approved, report, check_ma
                   backupVerified=False, stagingOutstanding=False)
     token = os.urandom(32)
     safe_release = False
+
+    def owned_activation_guard():
+        require(remote.read(lock_path) == token, 'Repair lock ownership changed')
+        router, release, _ = runtime.active(remote)
+        protected = evidence['protected']
+        require(digest(router) == protected['router'] and release == protected['release']
+                and sha_or_none(remote.read(runtime.path('previous.json'))) == protected['previous'],
+                'Router, release or prior backup changed')
+        private_bytes(remote, runtime.DIR+'/'+report['backupName'], before)
+
+    def publication_guard():
+        check_main(commit)
+        require(allowed(), 'Repair no longer allowed')
+        owned_activation_guard()
+
     try:
         report['stage'] = 'lock'
         require(allowed() and remote.info(lock_path) is None, 'Repair no longer allowed or lock present')
@@ -398,16 +415,14 @@ def apply(remote, scope, scope_sha, captures, commit, approved, report, check_ma
         locked, old, new = plan(remote, scope, scope_sha, captures, commit, token)
         require(locked == evidence and old == before and new == after and allowed(),
                 'Live evidence changed after lock acquisition')
-        report['stage'] = 'private_backup'
-        backup = store_backup(remote, before, report)
-        report['stage'] = 'main_and_write_preflight'
+        report['stage'] = 'main_and_backup_preflight'
         check_main(commit)
         require(allowed() and remote.read(lock_path) == token, 'Repair no longer allowed or owned')
-        require(runtime.active(remote)[1] == evidence['protected']['release']
-                and remote.read(current_path) == before, 'Live feed or release changed')
+        report['stage'] = 'private_backup'
+        backup = store_backup(remote, before, report)
         report['stage'] = 'publish'
         report['publicationAttempted'] = True
-        replace_private(remote, after, before, report)
+        replace_private(remote, after, before, report, before_rename=publication_guard)
         report['stage'] = 'readback'
         current, _, protected = observe(remote, token)
         require(current == after and protected == evidence['protected'], 'Readback or protected files differ')
@@ -421,12 +436,14 @@ def apply(remote, scope, scope_sha, captures, commit, approved, report, check_ma
             if (remote.read(lock_path) == token
                     and not report['stagingOutstanding']
                     and (not report['backupAttempted'] or report['backupVerified'])):
+                if report['backupVerified']:
+                    private_bytes(remote, runtime.DIR+'/'+report['backupName'], before)
                 current, _, protected = observe(remote, token)
                 if current == before and protected == evidence['protected']:
                     safe_release = True
                 elif (report['publicationAttempted'] and current == after
                         and report['backupVerified'] and protected == evidence['protected']):
-                    replace_private(remote, before, after, report)
+                    replace_private(remote, before, after, report, before_rename=owned_activation_guard)
                     old, _, original = observe(remote, token)
                     require(old == before and original == evidence['protected'], 'Rollback readback differs')
                     report['rollbackVerified'] = True

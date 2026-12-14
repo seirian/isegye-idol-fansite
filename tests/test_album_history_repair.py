@@ -189,7 +189,7 @@ class RepairTransaction(unittest.TestCase):
         self.data,self.scope,self.captures=fixture()
         self.before=b'original-feed'
         self.after=b'reviewed-history'
-        self.protected={'previous':'unchanged','router':'same','release':'rfixture'}
+        self.protected={'previous':None,'router':repair.digest(b'router'),'release':'rfixture'}
         self.evidence={'commit':SHA,'beforeSha256':repair.digest(self.before),
                        'candidateSha256':repair.digest(self.after),'protected':self.protected,
                        'stats':{'conflicts':0,'addedPoints':2,'replacedErrorPoints':0}}
@@ -205,8 +205,11 @@ class RepairTransaction(unittest.TestCase):
             if self.files[p]!=expected:raise ValueError('CAS mismatch')
             self.files[p]=v
         self.remote.replace.side_effect=replace
-        self.enterContext(patch.object(repair,'replace_private',
-            side_effect=lambda remote,data,expected,report:remote.replace(self.current,data,expected)))
+        def guarded_replace(remote,data,expected,report,*,before_rename=None):
+            if before_rename is not None:
+                before_rename()
+            remote.replace(self.current,data,expected)
+        self.enterContext(patch.object(repair,'replace_private',side_effect=guarded_replace))
         self.enterContext(patch.object(runtime,'active',return_value=(b'router','rfixture','unused')))
         self.check_main=Mock()
         self.enterContext(patch.object(repair,'allowed',return_value=True))
@@ -238,11 +241,17 @@ class RepairTransaction(unittest.TestCase):
         self.assertEqual(self.remote.replace.call_count,1)
 
     def test_changed_main_before_publish_refuses_write(self):
-        self.check_main.side_effect=ValueError('main moved')
+        self.check_main.side_effect=[None,ValueError('main moved')]
         result={}
         with self.assertRaises(ValueError):self.run_apply(result=result)
         self.assertTrue(result['backupVerified'])
         self.assertTrue(result['lockReleased'])
+        self.remote.replace.assert_not_called()
+        self.assertEqual(self.files[self.current],self.before)
+
+    def test_router_change_at_activation_refuses_current_write(self):
+        with patch.object(runtime,'active',return_value=(b'changed','rfixture','unused')):
+            with self.assertRaises(ValueError):self.run_apply()
         self.remote.replace.assert_not_called()
         self.assertEqual(self.files[self.current],self.before)
 
@@ -346,6 +355,18 @@ class PrivateStaging(unittest.TestCase):
         self.assertEqual(self.files[self.current],b'after')
         self.assertEqual(self.modes[self.current],0o600)
         self.assertFalse(result['stagingOutstanding'])
+
+    def test_activation_guard_failure_leaves_private_stage_unpublished(self):
+        result={}
+        guard=Mock(side_effect=ValueError('lock changed'))
+        with self.assertRaises(ValueError):
+            repair.replace_private(self.remote,b'after',b'before',result,before_rename=guard)
+        self.remote.s.posix_rename.assert_not_called()
+        self.assertEqual(self.files[self.current],b'before')
+        self.assertTrue(result['stagingOutstanding'])
+        staged=[p for p in self.files if p!=self.current]
+        self.assertEqual(len(staged),1)
+        self.assertEqual(self.modes[staged[0]],0o600)
 
     def test_bad_staging_permissions_never_rename(self):
         self.remote.s.chmod.side_effect=lambda p,m:None
