@@ -1,0 +1,167 @@
+{
+  "schemaVersion": 1,
+  "repository": "seirian/isegye-idol-fansite",
+  "incidentRun": 49258105181,
+  "incidentAttempt": 1,
+  "maxPoints": 288,
+  "trackBindings": {
+    "rewind": [
+      "34421197",
+      "10815040"
+    ],
+    "winter-spring": [
+      "34748940",
+      "10889597"
+    ],
+    "kidding": [
+      "36710003",
+      "11308283"
+    ],
+    "misty-rainbow": [
+      "38852970",
+      "11786572"
+    ],
+    "stargazers": [
+      "38958780",
+      "11810611"
+    ],
+    "elevate": [
+      "38958781",
+      "11810611"
+    ],
+    "memory": [
+      "38958782",
+      "11810611"
+    ],
+    "be-my-light": [
+      "600406667",
+      "12187919"
+    ],
+    "nameless": [
+      "600406668",
+      "12187919"
+    ],
+    "white": [
+      "600740747",
+      "12449013"
+    ],
+    "smile-for-you": [
+      "602294070",
+      "13745404"
+    ],
+    "lockdown": [
+      "36549241",
+      "11269236"
+    ],
+    "another-world": [
+      "36634860",
+      "11290352"
+    ],
+    "syzygy": [
+      "38684087",
+      "11744103"
+    ],
+    "over": [
+      "36820644",
+      "11332440"
+    ],
+    "superhero": [
+      "36820645",
+      "11332440"
+    ],
+    "cat-save-world": [
+      "603093102",
+      "14547786"
+    ],
+    "your-turn": [
+      "603093103",
+      "14547786"
+    ],
+    "pump-jump-bump": [
+      "603093104",
+      "14547786"
+    ],
+    "love-cells": [
+      "603813507",
+      "15120216"
+    ],
+    "rebels": [
+      "603813508",
+      "15120216"
+    ],
+    "back-2-the-future": [
+      "603813509",
+      "15120216"
+    ],
+    "anti-hero": [
+      "603813510",
+      "15120216"
+    ],
+    "dream-residue": [
+      "603813511",
+      "15120216"
+    ]
+  },
+  "captures": [
+    {
+      "runId": 48985060281,
+      "runAttempt": 1,
+      "artifactId": 16621162021,
+      "size": 1788,
+      "digest": "sha256:efaa1a96813ec413fb27dba5a452088aae41d71ff8772a760983b8ca61736b4e",
+      "commit": "99c6602162118088a13877c8d86292644caf651e",
+      "event": "workflow_dispatch",
+      "sourceAt": "2026-12-12T14:00:00Z"
+    },
+    {
+      "runId": 49049359610,
+      "runAttempt": 1,
+      "artifactId": 16648154755,
+      "size": 1778,
+      "digest": "sha256:fc57c2d162bba192a8ee4656b455187e5ad66a6c72bf15792920381b3e6194f6",
+      "commit": "99c6602162118088a13877c8d86292644caf651e",
+      "event": "workflow_dispatch",
+      "sourceAt": "2026-12-13T01:00:00Z"
+    },
+    {
+      "runId": 49074099103,
+      "runAttempt": 1,
+      "artifactId": 16659581787,
+      "size": 1798,
+      "digest": "sha256:a42a6e5d02d35bd2e6d5278a557f8cdfa83a39511b8b0395bedd498862de8897",
+      "commit": "a758257a0d8e4016b73fbb3396b5991f82e25233",
+      "event": "workflow_dispatch",
+      "sourceAt": "2026-12-13T05:00:00Z"
+    },
+    {
+      "runId": 49085297919,
+      "runAttempt": 1,
+      "artifactId": 16663933179,
+      "size": 1786,
+      "digest": "sha256:7c499e4d6b006b89fb809bfde11e2963f5b6dd4bb64604cfe7c0a15ce1d8f957",
+      "commit": "a758257a0d8e4016b73fbb3396b5991f82e25233",
+      "event": "workflow_dispatch",
+      "sourceAt": "2026-12-13T08:00:00Z"
+    },
+    {
+      "runId": 49093503519,
+      "runAttempt": 1,
+      "artifactId": 16667675980,
+      "size": 1787,
+      "digest": "sha256:8686a8127ffee101702f6bc8cce7ae3d7589477d9cd0f256a04d45bdb11829de",
+      "commit": "a758257a0d8e4016b73fbb3396b5991f82e25233",
+      "event": "schedule",
+      "sourceAt": "2026-12-13T09:00:00Z"
+    },
+    {
+      "runId": 49190797936,
+      "runAttempt": 1,
+      "artifactId": 16707244237,
+      "size": 1783,
+      "digest": "sha256:5e50cd7a8701710d7f5d233e8a09ecb6b0c819a9b71d4da241fbf048ed98317a",
+      "commit": "3a874b1eccb259f9c6c7a7212cf3e7136c7cda03",
+      "event": "schedule",
+      "sourceAt": "2026-12-14T01:00:00Z"
+    }
+  ]
+}

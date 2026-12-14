@@ -1,0 +1,480 @@
+#!/usr/bin/env python3
+"""Finite, reviewed history-only repair for R-05 incident 49258105181.
+
+No public-source collection, freshness override, account access or dispatch.
+Normal album publishing is unchanged. Production entry requires a separate
+manual workflow, exact immutable audit approval and the common writer queue.
+"""
+from copy import deepcopy
+from datetime import timedelta
+from io import BytesIO
+from pathlib import Path
+import argparse
+import hashlib
+import json
+import os
+import re
+import stat
+import time
+import zipfile
+
+from album_hourly import KINDS, ROOT, allowed, clock, now, night_deadline
+from album_capture_recovery import capture_document, read_capture, SOURCES, WORKFLOW as CAPTURE_WORKFLOW
+from album_observation_archive import API, request
+
+REPO = 'seirian/isegye-idol-fansite'
+WORKFLOW = '.github/workflows/album-history-repair.yml'
+MANIFEST = ROOT/'catalog/album-history-repair-20261214.json'
+WORK = ROOT/'album-history-repair-work'
+REPORT = 'album-history-repair-report.json'
+BEFORE = 'album-history-repair-before.json'
+AFTER = 'album-history-repair-after.json'
+PROOF = 'source-proof.json'
+MAX_BYTES = 8_000_000
+MAX_AGE = timedelta(days=30)
+MAX_AUDIT_AGE = timedelta(hours=24)
+
+
+def require(condition, reason):
+    if not condition:
+        raise ValueError(reason)
+
+
+def digest(raw):
+    return hashlib.sha256(raw).hexdigest()
+
+
+def encoded(value):
+    return (json.dumps(value, ensure_ascii=False, separators=(',', ':'), sort_keys=True)+'\n').encode()
+
+
+def sha_or_none(raw):
+    return None if raw is None else digest(raw)
+
+
+def manifest():
+    raw = MANIFEST.read_bytes()
+    data = json.loads(raw)
+    require(data.get('schemaVersion') == 1 and data.get('repository') == REPO
+            and data.get('incidentRun') == 49258105181 and data.get('incidentAttempt') == 1
+            and data.get('maxPoints') == 288 and len(data.get('captures', [])) == 6
+            and len(data.get('trackBindings', {})) == 24, 'Unexpected repair scope')
+    require(len({row['artifactId'] for row in data['captures']}) == 6
+            and len({row['runId'] for row in data['captures']}) == 6
+            and len({clock(row['sourceAt']) for row in data['captures']}) == 6
+            and len({row[0] for row in data['trackBindings'].values()}) == 24,
+            'Duplicate repair scope')
+    return data, digest(raw)
+
+
+def exact_run(run, run_id, attempt, commit, workflow, event):
+    require(run.get('id') == run_id and type(run.get('run_attempt')) is int
+            and run['run_attempt'] == attempt and run.get('head_sha') == commit
+            and run.get('head_branch') == 'main' and run.get('path') == workflow
+            and run.get('event') == event and run.get('status') == 'completed'
+            and run.get('conclusion') == 'success'
+            and run.get('repository', {}).get('full_name') == REPO
+            and run.get('head_repository', {}).get('full_name') == REPO,
+            'Original run or attempt differs')
+
+
+def exact_artifact(getter, run_id, name, artifact_id, commit, expected_digest, size=None):
+    result = getter(f'/actions/runs/{run_id}/artifacts?per_page=100')
+    rows, total = result.get('artifacts'), result.get('total_count')
+    require(isinstance(rows, list) and len(rows) <= 100 and type(total) is int
+            and total == len(rows) and len({r['id'] for r in rows}) == len(rows),
+            'Incomplete artifact inventory')
+    matches = [r for r in rows if r.get('name') == name]
+    require(len(matches) == 1, 'Artifact name absent or ambiguous')
+    item = matches[0]
+    provenance = item.get('workflow_run', {})
+    require(item.get('id') == artifact_id and item.get('expired') is False
+            and item.get('digest') == expected_digest
+            and type(item.get('size_in_bytes')) is int and 0 < item['size_in_bytes'] <= MAX_BYTES
+            and (size is None or item['size_in_bytes'] == size)
+            and provenance.get('id') == run_id and provenance.get('head_sha') == commit
+            and provenance.get('head_branch') == 'main', 'Artifact provenance differs')
+    raw = getter(f'/actions/artifacts/{artifact_id}/zip', binary=True)
+    require(isinstance(raw, bytes) and len(raw) == item['size_in_bytes']
+            and 'sha256:'+digest(raw) == expected_digest, 'Artifact bytes differ')
+    return raw
+
+
+def verified_capture(raw, spec, proof, at):
+    """Use original check clock for original validation; separately enforce age."""
+    require(len(raw) == spec['size'] and 'sha256:'+digest(raw) == spec['digest'],
+            'Reviewed capture bytes differ')
+    document = capture_document(raw, spec['digest'])
+    checked = clock(document['checkedAt'])
+    stamp = clock(spec['sourceAt'])
+    require(timedelta(0) <= at-checked <= MAX_AGE
+            and timedelta(0) <= at-stamp <= MAX_AGE and allowed(stamp)
+            and clock(proof['startedAt'])-timedelta(minutes=2) <= checked <= clock(proof['endedAt']),
+            'Capture outside reviewed clock or retention window')
+    result = read_capture(raw, spec['digest'], spec['runId'], spec['runAttempt'], at=checked)
+    require(result['status'] == 'complete' and set(result['charts']) == set(KINDS)
+            and all(clock(chart['sourceAt']) == stamp for chart in result['charts'].values()),
+            'Reviewed capture is not the exact complete hour')
+    return result
+
+
+def retrieve_sources(scope, getter, at, folder):
+    folder.mkdir(parents=True, exist_ok=False)
+    proof = []
+    for spec in scope['captures']:
+        run = getter(f"/actions/runs/{spec['runId']}/attempts/{spec['runAttempt']}")
+        exact_run(run, spec['runId'], spec['runAttempt'], spec['commit'], CAPTURE_WORKFLOW, spec['event'])
+        item = {'runId': spec['runId'], 'startedAt': run['run_started_at'], 'endedAt': run['updated_at']}
+        raw = exact_artifact(getter, spec['runId'],
+            f"melon-chart-capture-{spec['runId']}-{spec['runAttempt']}",
+            spec['artifactId'], spec['commit'], spec['digest'], spec['size'])
+        verified_capture(raw, spec, item, at)
+        (folder/f"capture-{spec['runId']}.zip").write_bytes(raw)
+        proof.append(item)
+    (folder/PROOF).write_bytes(encoded(proof))
+
+
+def read_sources(scope, folder, at):
+    proofs = json.loads((folder/PROOF).read_bytes())
+    require(isinstance(proofs, list) and len(proofs) == len(scope['captures']),
+            'Source proof count differs')
+    return [verified_capture((folder/f"capture-{spec['runId']}.zip").read_bytes(),
+            spec, proof, at) for spec, proof in zip(scope['captures'], proofs)
+            if require_or_true(proof['runId'] == spec['runId'])]
+
+
+def require_or_true(ok):
+    require(ok, 'Source proof order differs')
+    return True
+
+
+def valid_observation(point, track_id):
+    rank = point.get('rank')
+    return (point.get('trackId') == track_id and
+        ((point.get('status') == 'ranked' and type(rank) is int and 1 <= rank <= 100)
+         or (point.get('status') == 'out' and rank is None)))
+
+
+def history_index(rows):
+    require(isinstance(rows, list) and len(rows) <= 1440, 'Unexpected history size')
+    index = {}
+    for row in rows:
+        require(isinstance(row, dict), 'Unexpected observation')
+        stamp = clock(row['at'])
+        require(stamp not in index, 'Ambiguous duplicate source time')
+        index[stamp] = row
+    return index
+
+
+def make_candidate(data, scope, captures):
+    """Only append/replace explicit error placeholders at reviewed source times.
+
+    Existing ranked/out evidence wins; conflicting evidence blocks apply.
+    No metadata, asset, source clock, publication or health stamp is changed.
+    """
+    require(data.get('feed') == 'daily-albums', 'Existing album feed required')
+    bindings = scope['trackBindings']
+    require(len(captures) == len(scope['captures']), 'Missing reviewed captures')
+    live = {sid: [row['melon']['trackId'], row['melon'].get('albumId')]
+            for sid, row in data['tracks'].items() if row.get('melon', {}).get('trackId')}
+    require(live == bindings and all(data['tracks'][sid]['melon'].get('state') == 'ok'
+            for sid in bindings), 'Live Melon identities differ from reviewed scope')
+    candidate = deepcopy(data)
+    stats = {'addedPoints': 0, 'replacedErrorPoints': 0, 'alreadyPresent': 0, 'conflicts': 0,
+             'rankedPoints': 0, 'outPoints': 0, 'sourceHours': []}
+    for spec, captured in zip(scope['captures'], captures):
+        stamp = clock(spec['sourceAt'])
+        require(captured.get('status') == 'complete' and set(captured['charts']) == set(KINDS)
+                and captured.get('runId') == spec['runId'] and
+                captured.get('runAttempt') == spec['runAttempt'], 'Capture identity differs')
+        stats['sourceHours'].append(stamp.isoformat())
+        for kind in KINDS:
+            chart = captured['charts'][kind]
+            require(clock(chart['sourceAt']) == stamp and chart.get('source') == SOURCES[kind]
+                    and len(chart['rows']) == 100, 'Unexpected source chart')
+            ranks = dict(chart['rows'])
+            require(len(ranks) == 100 and all(type(v) is int for v in ranks.values())
+                    and set(ranks.values()) == set(range(1,101))
+                    and all(isinstance(k, str) and re.fullmatch(r'[0-9]{1,12}', k) for k in ranks),
+                    'Incomplete source chart')
+            alias = kind.removeprefix('melon_')+'History'
+            for sid, (track_id, _) in bindings.items():
+                item = candidate['tracks'][sid]
+                charts = item.setdefault('charts', {})
+                rows = charts.get(kind, [])
+                melon = item['melon']
+                require(melon.get(alias, []) == rows, 'History aliases differ')
+                index = history_index(rows)
+                rank = ranks.get(track_id)
+                point = {'at': stamp.isoformat(), 'trackId': track_id, 'rank': rank,
+                         'status': 'ranked' if rank is not None else 'out'}
+                stats['rankedPoints' if rank is not None else 'outPoints'] += 1
+                old = index.get(stamp)
+                if old is not None and valid_observation(old, track_id):
+                    if old['rank'] != rank or old['status'] != point['status']:
+                        stats['conflicts'] += 1
+                    else:
+                        stats['alreadyPresent'] += 1
+                    continue
+                if old is not None:
+                    require(old.get('trackId') == track_id and old.get('status') == 'error'
+                            and old.get('rank') is None, 'Unexpected existing source point')
+                    stats['replacedErrorPoints'] += 1
+                else:
+                    stats['addedPoints'] += 1
+                index[stamp] = point
+                require(len(index) <= 1440, 'Repair would evict prior observations')
+                merged = [index[t] for t in sorted(index)]
+                charts[kind] = merged
+                melon[alias] = deepcopy(merged)
+    total = sum(stats[key] for key in ('addedPoints','replacedErrorPoints','alreadyPresent','conflicts'))
+    require(total == scope['maxPoints'] == len(bindings)*len(captures)*len(KINDS),
+            'Repair point budget differs')
+    require(stats['rankedPoints']+stats['outPoints'] == total, 'Incomplete point ledger')
+    # Prove all non-history fields are byte-semantically identical.
+    def strip(doc):
+        result = deepcopy(doc)
+        for sid in bindings:
+            item = result['tracks'][sid]
+            for kind in KINDS:
+                item.get('charts', {}).pop(kind, None)
+                item['melon'].pop(kind.removeprefix('melon_')+'History', None)
+        return result
+    require(strip(candidate) == strip(data), 'Non-history data changed')
+    return candidate, stats
+
+
+def observe(remote, own_lock=None):
+    import album_runtime as runtime
+    from daily_albums import asset_entries, validate
+    router, release, release_path = runtime.active(remote)
+    runtime.owned(remote)
+    lock_path = runtime.path('.lock')
+    if own_lock is None:
+        require(remote.info(lock_path) is None, 'Album lock already present')
+    else:
+        require(remote.read(lock_path) == own_lock, 'Repair lock ownership changed')
+    raw = remote.read(runtime.path('current.json'))
+    require(isinstance(raw, bytes) and 0 < len(raw) <= MAX_BYTES, 'Existing feed missing')
+    data = validate(runtime.decode(raw), exact=True)
+    require(data.get('feed') == 'daily-albums', 'Wrong feed')
+    assets = {}
+    for sha in sorted(asset_entries(data)):
+        path = runtime.path('assets/'+sha+'.webp')
+        assets[sha] = digest(runtime.image_bytes(remote.read(path), sha))
+    protected = {'router': digest(router), 'release': release,
+        'buildInfo': sha_or_none(remote.read(release_path+'/build-info.json')),
+        'owner': sha_or_none(remote.read(runtime.path('.owner'))),
+        'siteOwner': sha_or_none(remote.read(runtime.d.ROOT+'/.isegye-owner')),
+        'previous': sha_or_none(remote.read(runtime.path('previous.json'))),
+        'assets': assets, 'sharedProtected': remote.snapshot()}
+    require(runtime.active(remote)[0] == router and remote.read(runtime.path('current.json')) == raw,
+            'Live snapshot changed during inspection')
+    if own_lock is None:
+        require(remote.info(lock_path) is None, 'Album lock appeared during inspection')
+    else:
+        require(remote.read(lock_path) == own_lock, 'Repair lock changed during inspection')
+    return raw, data, protected
+
+
+def plan(remote, scope, scope_sha, captures, commit, own_lock=None):
+    from daily_albums import validate
+    before, data, protected = observe(remote, own_lock)
+    candidate, stats = make_candidate(data, scope, captures)
+    # No fresh=True here: this route cannot change any collection/health clocks.
+    # Normal runtime.publish() still requires fresh=True and complete health.
+    validate(candidate, exact=True)
+    changed = stats['addedPoints']+stats['replacedErrorPoints']
+    after = encoded(candidate) if changed else before
+    require(len(after) <= MAX_BYTES, 'History candidate exceeds feed budget')
+    evidence = {'commit': commit, 'manifestSha256': scope_sha, 'beforeSha256': digest(before),
+                'candidateSha256': digest(after), 'protected': protected, 'stats': stats,
+                'collectionGeneratedAt': data['generatedAt'], 'existingPublication': data.get('publication')}
+    return evidence, before, after
+
+
+def audit(remote, scope, scope_sha, captures, commit):
+    evidence, before, after = plan(remote, scope, scope_sha, captures, commit)
+    stats = evidence['stats']
+    status = ('conflict_review_required' if stats['conflicts'] else
+              'audit_ready' if before != after else 'already_present')
+    return {'status': status, 'mode': 'audit', 'remoteWrites': False, 'lockCreated': False,
+            'accountStoreAccessed': False, 'evidence': evidence}, before, after
+
+
+def apply(remote, scope, scope_sha, captures, commit, approved, report):
+    """Apply only the exact reviewed read-only plan. No retry or foreign unlock."""
+    import album_runtime as runtime
+    lock_path, current_path = runtime.path('.lock'), runtime.path('current.json')
+    evidence, before, after = plan(remote, scope, scope_sha, captures, commit)
+    require(approved.get('status') == 'audit_ready' and approved.get('mode') == 'audit'
+            and approved.get('remoteWrites') is False and approved.get('evidence') == evidence
+            and evidence['stats']['conflicts'] == 0 and before != after,
+            'Reviewed candidate or live base differs; new audit required')
+    report.update(evidence=evidence, remoteWrites=False, publicationAttempted=False,
+                  verifiedReadback=False, protectedFilesUnchanged=False,
+                  rollbackVerified=False, lockReleased=False, lockRetainedOrUnknown=False)
+    token = os.urandom(32)
+    safe_release = False
+    try:
+        require(allowed() and remote.info(lock_path) is None, 'Repair no longer allowed or lock present')
+        report['remoteWrites'] = True  # attempted; may be uncertain after disconnect
+        remote.new(lock_path, token)
+        remote.s.chmod(lock_path, 0o600)
+        require(remote.read(lock_path) == token, 'Repair lock not verified')
+        locked, old, new = plan(remote, scope, scope_sha, captures, commit, token)
+        require(locked == evidence and old == before and new == after and allowed(),
+                'Live evidence changed after lock acquisition')
+        report['publicationAttempted'] = True
+        remote.replace(current_path, after, before)
+        remote.s.chmod(current_path, 0o600)
+        current, _, protected = observe(remote, token)
+        require(current == after and protected == evidence['protected'], 'Readback or protected files differ')
+        report.update(verifiedReadback=True, protectedFilesUnchanged=True)
+        safe_release = True
+    except Exception:
+        # Never reapply an uncertain remote write. Roll back only the exact own
+        # candidate while owner, routing, protected files and existing backup agree.
+        try:
+            if remote.read(lock_path) == token:
+                current, _, protected = observe(remote, token)
+                if current == before and protected == evidence['protected']:
+                    safe_release = True
+                elif (report['publicationAttempted'] and current == after
+                        and protected == evidence['protected']):
+                    remote.replace(current_path, before, after)
+                    remote.s.chmod(current_path, 0o600)
+                    old, _, original = observe(remote, token)
+                    require(old == before and original == evidence['protected'], 'Rollback readback differs')
+                    report['rollbackVerified'] = True
+                    safe_release = True
+        except Exception:
+            safe_release = False
+        raise
+    finally:
+        try:
+            if safe_release and remote.read(lock_path) == token:
+                remote.remove_own(lock_path, token)
+                report['lockReleased'] = remote.info(lock_path) is None
+            if report['remoteWrites'] and not report['lockReleased']:
+                report['lockRetainedOrUnknown'] = remote.info(lock_path) is not None
+        except Exception:
+            report['lockRetainedOrUnknown'] = True
+    require(report['verifiedReadback'] and report['protectedFilesUnchanged'] and report['lockReleased'],
+            'Repair or lock return not fully verified')
+    report['status'] = 'history_published_and_verified'
+    return report
+
+
+def workflow_identity():
+    require(os.getenv('GITHUB_REPOSITORY') == REPO and os.getenv('GITHUB_REF') == 'refs/heads/main'
+            and os.getenv('GITHUB_EVENT_NAME') == 'workflow_dispatch'
+            and os.getenv('GITHUB_WORKFLOW_REF') == REPO+'/'+WORKFLOW+'@refs/heads/main'
+            and os.getenv('GITHUB_RUN_ATTEMPT') == '1'
+            and os.getenv('PRODUCTION_PAUSED') != 'true' and os.getenv('ISEGYE_ALBUMS_PAUSED') != 'true'
+            and allowed(), 'Main-only new manual repair within allowed time')
+    sha, run = os.getenv('GITHUB_SHA', ''), os.getenv('GITHUB_RUN_ID', '')
+    require(re.fullmatch('[0-9a-f]{40}', sha) and re.fullmatch('[1-9][0-9]*', run),
+            'Invalid repair execution identity')
+    return int(run), sha
+
+
+def read_audit_zip(raw, expected_digest, commit, run_id, at):
+    require(isinstance(raw, bytes) and 0 < len(raw) <= MAX_BYTES
+            and 'sha256:'+digest(raw) == expected_digest, 'Audit ZIP digest differs')
+    with zipfile.ZipFile(BytesIO(raw)) as z:
+        entries = z.infolist()
+        limits = {REPORT: 100_000, BEFORE: MAX_BYTES, AFTER: MAX_BYTES}
+        require(len(entries) == 3 and {i.filename for i in entries} == set(limits)
+                and all(0 < i.file_size <= limits[i.filename] and not i.is_dir()
+                    and not stat.S_ISLNK(i.external_attr >> 16) for i in entries), 'Unexpected audit ZIP')
+        reviewed = json.loads(z.read(REPORT))
+        before, after = z.read(BEFORE), z.read(AFTER)
+    require(reviewed.get('schemaVersion') == 1 and reviewed.get('runId') == run_id
+            and reviewed.get('runAttempt') == 1 and reviewed.get('commit') == commit
+            and reviewed.get('status') == 'audit_ready' and reviewed.get('mode') == 'audit'
+            and reviewed.get('remoteWrites') is False and reviewed.get('accountStoreAccessed') is False
+            and reviewed.get('lockCreated') is False, 'Audit was not a ready read-only run')
+    require(timedelta(0) <= at-clock(reviewed['checkedAt']) <= MAX_AUDIT_AGE,
+            'Reviewed audit expired or future dated')
+    ev = reviewed['evidence']
+    require(ev.get('commit') == commit and ev.get('beforeSha256') == digest(before)
+            and ev.get('candidateSha256') == digest(after) and before != after
+            and ev['stats']['conflicts'] == 0, 'Reviewed audit candidate differs')
+    return reviewed
+
+
+def prepare(mode, scope, commit, current_run, artifact_id, approved_digest):
+    token = os.environ.pop('GH_TOKEN', '')
+    require(bool(token), 'Missing read-only Actions token')
+    deadline = time.monotonic()+120
+    def getter(path, binary=False):
+        return request(API+path, token, binary=binary, deadline=deadline)
+    require(getter('/git/ref/heads/main').get('object', {}).get('sha') == commit, 'Main moved')
+    retrieve_sources(scope, getter, now(), WORK)
+    if mode == 'apply':
+        require(type(artifact_id) is int and artifact_id > 0
+                and re.fullmatch('sha256:[0-9a-f]{64}', approved_digest), 'Explicit audit artifact and digest required')
+        metadata = getter(f'/actions/artifacts/{artifact_id}')
+        audit_id = metadata.get('workflow_run', {}).get('id')
+        require(type(audit_id) is int and audit_id > 0 and audit_id != current_run, 'Distinct audit run required')
+        run = getter(f'/actions/runs/{audit_id}/attempts/1')
+        exact_run(run, audit_id, 1, commit, WORKFLOW, 'workflow_dispatch')
+        raw = exact_artifact(getter, audit_id, f'album-history-repair-{audit_id}-1',
+                             artifact_id, commit, approved_digest)
+        reviewed = read_audit_zip(raw, approved_digest, commit, audit_id, now())
+        require(clock(run['run_started_at']) <= clock(reviewed['checkedAt']) <= clock(run['updated_at']),
+                'Audit report clock outside original execution')
+        (WORK/'approved-audit.zip').write_bytes(raw)
+        (WORK/'approved-audit-id.json').write_bytes(encoded({'runId': audit_id, 'artifactId': artifact_id}))
+    else:
+        require(artifact_id == 0 and not approved_digest, 'Audit cannot carry apply inputs')
+    require(getter('/git/ref/heads/main').get('object', {}).get('sha') == commit, 'Main moved during preparation')
+
+
+def main():
+    parser = argparse.ArgumentParser()
+    parser.add_argument('phase', choices=('prepare','execute'))
+    parser.add_argument('--mode', required=True, choices=('audit','apply'))
+    parser.add_argument('--audit-id', type=int, default=0)
+    parser.add_argument('--audit-digest', default='')
+    args = parser.parse_args()
+    run_id, commit = workflow_identity()
+    scope, scope_sha = manifest()
+    if args.phase == 'prepare':
+        prepare(args.mode, scope, commit, run_id, args.audit_id, args.audit_digest)
+        return 0
+    report = {'schemaVersion': 1, 'status': 'failed', 'mode': args.mode, 'runId': run_id,
+              'runAttempt': 1, 'commit': commit, 'checkedAt': now().isoformat(),
+              'remoteWrites': False, 'accountStoreAccessed': False}
+    try:
+        captures = read_sources(scope, WORK, now())
+        approved = None
+        if args.mode == 'apply':
+            identity = json.loads((WORK/'approved-audit-id.json').read_bytes())
+            require(identity['artifactId'] == args.audit_id and identity['runId'] != run_id,
+                    'Approved audit identity differs')
+            approved = read_audit_zip((WORK/'approved-audit.zip').read_bytes(), args.audit_digest,
+                                      commit, identity['runId'], now())
+            report.update(approvedAuditArtifactId=args.audit_id, approvedAuditDigest=args.audit_digest)
+        from album_runtime import connection
+        password = os.environ.pop('ISEGYE_SFTP_PASSWORD', '')
+        with night_deadline(), connection(password) as remote:
+            if args.mode == 'audit':
+                outcome, before, after = audit(remote, scope, scope_sha, captures, commit)
+                report.update(outcome)
+                (ROOT/BEFORE).write_bytes(before)
+                (ROOT/AFTER).write_bytes(after)
+            else:
+                apply(remote, scope, scope_sha, captures, commit, approved, report)
+    except Exception as exc:
+        # Do not expose credentials, raw response bodies or lock tokens.
+        report.update(status='failed', errorType=type(exc).__name__)
+    report['finishedAt'] = now().isoformat()
+    (ROOT/REPORT).write_bytes(encoded(report))
+    print(json.dumps(report, ensure_ascii=False))
+    return int(report['status'] not in ('audit_ready','already_present','history_published_and_verified'))
+
+
+if __name__ == '__main__':
+    raise SystemExit(main())

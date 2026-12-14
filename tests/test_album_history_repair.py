@@ -1,0 +1,233 @@
+"""History-only candidate and approval boundaries; never connect to production."""
+from copy import deepcopy
+from datetime import datetime, timedelta, timezone
+from io import BytesIO
+from pathlib import Path
+import json
+import sys
+import unittest
+from unittest.mock import Mock, patch
+import zipfile
+
+ROOT = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(ROOT/'scripts'))
+import album_history_repair as repair
+import album_runtime as runtime
+
+AT = datetime(2026,12,14,10,0,tzinfo=timezone.utc)
+STAMP = '2026-12-14T01:00:00+00:00'
+SHA = 'a'*40
+
+
+def fixture():
+    scope = {'maxPoints': 2, 'trackBindings': {'x': ['123','45']},
+             'captures': [{'runId': 99, 'runAttempt': 1, 'sourceAt': STAMP}]}
+    charts = {k: {'source': repair.SOURCES[k], 'sourceAt': STAMP,
+                  'rows': [['123',1]]+[[str(1000+i),i] for i in range(2,101)]}
+              for k in repair.KINDS}
+    captured = [{'runId':99,'runAttempt':1,'status':'complete','charts':charts}]
+    data = {'feed':'daily-albums','generatedAt':'2026-12-08T12:00:00+00:00',
+            'publication':{'publishedAt':'2026-12-08T12:10:00+00:00'},
+            'providers': {'melon': {'state':'ok'}}, 'domesticCharts': {'clock':'unchanged'},
+            'tracks': {'x': {'melon': {'trackId':'123','albumId':'45','state':'ok',
+                        'checkedAt':'2026-12-08T12:00:00+00:00'},
+                        'charts':{k:[] for k in repair.KINDS}}}}
+    return data, scope, captured
+
+
+class HistoryCandidate(unittest.TestCase):
+    def test_finite_real_manifest_has_six_hours_and_288_targets(self):
+        scope, sha = repair.manifest()
+        self.assertEqual(len(scope['trackBindings']), 24)
+        self.assertEqual(len(scope['captures']), 6)
+        self.assertEqual(scope['maxPoints'], 288)
+        self.assertEqual(len(sha),64)
+
+    def test_only_history_changes_and_idempotence(self):
+        data, scope, captures = fixture()
+        old = deepcopy(data)
+        candidate, stats = repair.make_candidate(data,scope,captures)
+        self.assertEqual(data,old)
+        self.assertEqual(stats['addedPoints'],2)
+        self.assertEqual(candidate['generatedAt'],old['generatedAt'])
+        self.assertEqual(candidate['publication'],old['publication'])
+        self.assertEqual(candidate['domesticCharts'],old['domesticCharts'])
+        self.assertEqual(candidate['providers'],old['providers'])
+        for kind in repair.KINDS:
+            self.assertEqual(candidate['tracks']['x']['charts'][kind][0]['at'],STAMP)
+            self.assertEqual(candidate['tracks']['x']['charts'][kind],
+                             candidate['tracks']['x']['melon'][kind.removeprefix('melon_')+'History'])
+        same, report = repair.make_candidate(candidate,scope,captures)
+        self.assertEqual(same,candidate)
+        self.assertEqual(report['alreadyPresent'],2)
+        self.assertEqual(report['addedPoints'],0)
+
+    def test_existing_valid_rank_wins_and_conflict_reported(self):
+        data,scope,captures=fixture()
+        kind=repair.KINDS[0]
+        row={'at':STAMP,'trackId':'123','rank':9,'status':'ranked'}
+        data['tracks']['x']['charts'][kind]=[row]
+        data['tracks']['x']['melon'][kind.removeprefix('melon_')+'History']=[deepcopy(row)]
+        after,stats=repair.make_candidate(data,scope,captures)
+        self.assertEqual(after['tracks']['x']['charts'][kind],[row])
+        self.assertEqual(stats['conflicts'],1)
+
+    def test_only_explicit_error_can_be_replaced(self):
+        data,scope,captures=fixture()
+        kind=repair.KINDS[0]
+        row={'at':STAMP,'trackId':'123','rank':None,'status':'error'}
+        data['tracks']['x']['charts'][kind]=[row]
+        data['tracks']['x']['melon'][kind.removeprefix('melon_')+'History']=[deepcopy(row)]
+        after,stats=repair.make_candidate(data,scope,captures)
+        self.assertEqual(stats['replacedErrorPoints'],1)
+        self.assertEqual(after['tracks']['x']['charts'][kind][0]['rank'],1)
+
+    def test_live_identity_mismatch_and_incomplete_source_refused(self):
+        data,scope,captures=fixture()
+        data['tracks']['x']['melon']['albumId']='other'
+        with self.assertRaises(ValueError): repair.make_candidate(data,scope,captures)
+        data,scope,captures=fixture()
+        captures[0]['charts'][repair.KINDS[0]]['rows'].pop()
+        with self.assertRaises(ValueError): repair.make_candidate(data,scope,captures)
+
+    def test_ambiguous_history_and_alias_mismatch_fail_closed(self):
+        data,scope,captures=fixture()
+        kind=repair.KINDS[0]
+        row={'at':STAMP,'trackId':'123','rank':1,'status':'ranked'}
+        data['tracks']['x']['charts'][kind]=[row]
+        with self.assertRaises(ValueError): repair.make_candidate(data,scope,captures)
+        data['tracks']['x']['charts'][kind]=[row,deepcopy(row)]
+        data['tracks']['x']['melon'][kind.removeprefix('melon_')+'History']=[row,deepcopy(row)]
+        with self.assertRaises(ValueError): repair.make_candidate(data,scope,captures)
+
+    def test_capacity_never_evicts_previous_points(self):
+        data,scope,captures=fixture()
+        kind=repair.KINDS[0]
+        rows=[{'at':(AT-timedelta(days=2,minutes=i)).isoformat(),'trackId':'123',
+               'rank':None,'status':'out'} for i in range(1440)]
+        data['tracks']['x']['charts'][kind]=rows
+        data['tracks']['x']['melon'][kind.removeprefix('melon_')+'History']=deepcopy(rows)
+        with self.assertRaises(ValueError): repair.make_candidate(data,scope,captures)
+
+    def test_audit_zip_binding_and_expiry(self):
+        before,after=b'old',b'new'
+        report={'schemaVersion':1,'mode':'audit','status':'audit_ready','runId':99,'runAttempt':1,
+                'commit':SHA,'remoteWrites':False,'accountStoreAccessed':False,'lockCreated':False,
+                'checkedAt':AT.isoformat(),'evidence':{'commit':SHA,
+                'beforeSha256':repair.digest(before),'candidateSha256':repair.digest(after),
+                'stats':{'conflicts':0}}}
+        buffer=BytesIO()
+        with zipfile.ZipFile(buffer,'w') as z:
+            z.writestr(repair.REPORT,json.dumps(report))
+            z.writestr(repair.BEFORE,before)
+            z.writestr(repair.AFTER,after)
+        raw=buffer.getvalue();sha='sha256:'+repair.digest(raw)
+        self.assertEqual(repair.read_audit_zip(raw,sha,SHA,99,AT),report)
+        for args in [('sha256:'+'0'*64,SHA,99,AT),(sha,'b'*40,99,AT),
+                     (sha,SHA,100,AT),(sha,SHA,99,AT+timedelta(days=2))]:
+            with self.assertRaises(ValueError):repair.read_audit_zip(raw,*args)
+
+    def test_workflow_has_no_schedule_and_explicit_audit_inputs(self):
+        w=(ROOT/'.github/workflows/album-history-repair.yml').read_text()
+        self.assertNotIn('schedule:',w)
+        self.assertIn('workflow_dispatch:',w)
+        self.assertIn('default: audit',w)
+        self.assertIn('group: isegye-inour-production',w)
+        self.assertIn('github.run_attempt == 1',w)
+        self.assertIn('environment: production',w)
+        self.assertNotIn('ISEGYE_SFTP_PASSWORD',w.split('name: Audit existing feed')[0])
+
+
+class RepairTransaction(unittest.TestCase):
+    def setUp(self):
+        self.data,self.scope,self.captures=fixture()
+        self.before=b'original-feed'
+        self.after=b'reviewed-history'
+        self.protected={'previous':'unchanged','router':'same'}
+        self.evidence={'commit':SHA,'beforeSha256':repair.digest(self.before),
+                       'candidateSha256':repair.digest(self.after),'protected':self.protected,
+                       'stats':{'conflicts':0,'addedPoints':2,'replacedErrorPoints':0}}
+        self.approved={'mode':'audit','status':'audit_ready','remoteWrites':False,'evidence':self.evidence}
+        self.remote=Mock()
+        self.lock=runtime.path('.lock');self.current=runtime.path('current.json')
+        self.files={self.current:self.before}
+        self.remote.info.side_effect=lambda p: object() if p in self.files else None
+        self.remote.read.side_effect=lambda p:self.files.get(p)
+        self.remote.new.side_effect=lambda p,v:self.files.__setitem__(p,v)
+        self.remote.remove_own.side_effect=lambda p,v:self.files.pop(p) if self.files[p]==v else None
+        def replace(p,v,expected):
+            if self.files[p]!=expected:raise ValueError('CAS mismatch')
+            self.files[p]=v
+        self.remote.replace.side_effect=replace
+        self.enterContext(patch.object(repair,'allowed',return_value=True))
+        self.enterContext(patch.object(repair,'plan',return_value=(self.evidence,self.before,self.after)))
+        self.observer=self.enterContext(patch.object(repair,'observe',
+            side_effect=lambda remote,own_lock=None:(self.files[self.current],self.data,self.protected)))
+
+    def run_apply(self, approval=None, result=None):
+        return repair.apply(self.remote,self.scope,'b'*64,self.captures,SHA,
+                            self.approved if approval is None else approval,
+                            {} if result is None else result)
+
+    def test_no_write_without_exact_approval(self):
+        with self.assertRaises(ValueError):self.run_apply({'mode':'audit','status':'audit_ready',
+              'remoteWrites':False,'evidence':{**self.evidence,'beforeSha256':'wrong'}})
+        self.remote.new.assert_not_called()
+        self.remote.replace.assert_not_called()
+
+    def test_exact_cas_readback_and_lock_return(self):
+        result=self.run_apply()
+        self.assertEqual(result['status'],'history_published_and_verified')
+        self.assertTrue(result['verifiedReadback'])
+        self.assertTrue(result['protectedFilesUnchanged'])
+        self.assertTrue(result['lockReleased'])
+        self.assertEqual(self.files[self.current],self.after)
+        self.assertNotIn(self.lock,self.files)
+        self.assertEqual(self.remote.replace.call_count,1)
+
+    def test_foreign_lock_never_removed(self):
+        self.files[self.lock]=b'foreign'
+        with self.assertRaises(ValueError):self.run_apply()
+        self.remote.new.assert_not_called()
+        self.remote.remove_own.assert_not_called()
+        self.assertEqual(self.files[self.lock],b'foreign')
+
+    def test_changed_after_acquisition_never_publishes(self):
+        with patch.object(repair,'plan',side_effect=[
+            (self.evidence,self.before,self.after),
+            ({**self.evidence,'beforeSha256':'changed'},self.before,self.after)]):
+            with self.assertRaises(ValueError):self.run_apply()
+        self.remote.replace.assert_not_called()
+        self.assertEqual(self.files[self.current],self.before)
+        self.assertNotIn(self.lock,self.files)
+
+    def test_failed_replace_with_unknown_state_retains_owned_lock(self):
+        def bad(p,v,expected):
+            self.files[p]=b'unknown'
+            raise IOError('uncertain')
+        self.remote.replace.side_effect=bad
+        result={}
+        with self.assertRaises(IOError):self.run_apply(result=result)
+        self.assertTrue(result['lockRetainedOrUnknown'])
+        self.assertFalse(result['lockReleased'])
+        self.assertIn(self.lock,self.files)
+        self.assertEqual(self.remote.replace.call_count,1)
+
+    def test_failed_replace_with_exact_candidate_rolls_back(self):
+        calls=[]
+        def failed_readback(p,v,expected):
+            self.assertEqual(self.files[p],expected)
+            self.files[p]=v
+            calls.append(v)
+            if len(calls)==1:raise IOError('readback failed')
+        self.remote.replace.side_effect=failed_readback
+        result={}
+        with self.assertRaises(IOError):self.run_apply(result=result)
+        self.assertEqual(calls,[self.after,self.before])
+        self.assertTrue(result['rollbackVerified'])
+        self.assertTrue(result['lockReleased'])
+        self.assertEqual(self.files[self.current],self.before)
+
+
+if __name__=='__main__':
+    unittest.main()
