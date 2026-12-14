@@ -10,38 +10,17 @@ from pathlib import Path
 import hashlib
 import json
 import os
-import socket
-import ssl
 import time
 import urllib.error
 
 from album_hourly import KINDS, ROOT, allowed, clock, slot
 from collect_album_domestic import CHARTS, chart_rows, fetch
+from album_source_errors import failure_class
 
 REPOSITORY = 'seirian/isegye-idol-fansite'
 WORKFLOW = 'melon-chart-capture.yml'
 OUTPUT = ROOT / 'melon-chart-capture.json'
 SOURCE_TYPE = 'melon_public_full_chart'
-
-
-def failure_class(exc):
-    """Stable diagnostics without source bodies, request URLs or credentials."""
-    if isinstance(exc, urllib.error.HTTPError):
-        return 'http_status_' + str(exc.code)
-    if isinstance(exc, urllib.error.URLError):
-        reason = exc.reason
-        if isinstance(reason, socket.gaierror):
-            return 'dns'
-        if isinstance(reason, (socket.timeout, TimeoutError)):
-            return 'timeout'
-        if isinstance(reason, ssl.SSLError):
-            return 'tls'
-        return 'network'
-    if isinstance(exc, (socket.timeout, TimeoutError)):
-        return 'timeout'
-    if isinstance(exc, ValueError):
-        return 'source_validation'
-    return type(exc).__name__
 
 
 def capture(at=None, reader=None, run_id=0, attempt=1):
