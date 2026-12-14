@@ -19,3 +19,5 @@
 ## 검증 및 운영 적용 관문
 
 `python -m unittest discover -s tests -p 'test_album_history_repair.py' -v`와 전체 CI. 만료/위조/충돌/identity 변경/보호 파일 변경/기존 잠금/불명확 write/재실행 방지 및 rollback/readback 회귀를 보강하고, 원래 6 ZIP과 후보 288점 대조 결과를 보존한다. PR 검증은 합성 원격 객체에서만 수행한다. 별도 승인 전 운영 workflow를 main에 넣거나 dispatch하지 않는다. 승인 이후도 먼저 audit 1회, 정확한 audit 산출물 및 증거 검토 후 별도 apply 1회; 중복/실패 자동 재실행 없음.
+
+추가 안전 경계: feed 디렉터리 0700, 기존 current/previous/owner 및 참조 자산 0600을 먼저 확인하며 임의 권한 보정을 하지 않는다. 게시 실패 시 단계/잠금 취득·반환/읽기 검증/롤백 상태를 구분한다. 기존 UI의 동일 generatedAt 수용 및 오래된 출처 표시 유지 회귀를 추가했으며, 기존 hourlyCoverage는 당시 보고서를 보존하므로 최신 공백 계산과 표시의 후속 실서버 검증이 별도로 필요하다.

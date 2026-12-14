@@ -62,6 +62,22 @@ class HistoryCandidate(unittest.TestCase):
         self.assertEqual(report['alreadyPresent'],2)
         self.assertEqual(report['addedPoints'],0)
 
+    def test_absent_track_in_complete_chart_is_real_out(self):
+        data,scope,captures=fixture()
+        kind=repair.KINDS[0]
+        captures[0]['charts'][kind]['rows'][0]=['9999',1]
+        candidate,stats=repair.make_candidate(data,scope,captures)
+        self.assertEqual(candidate['tracks']['x']['charts'][kind][0]['status'],'out')
+        self.assertIsNone(candidate['tracks']['x']['charts'][kind][0]['rank'])
+        self.assertEqual(stats['outPoints'],1)
+
+    def test_unapproved_night_hour_refused(self):
+        data,scope,captures=fixture()
+        scope['captures'][0]['sourceAt']='2026-12-13T18:00:00+00:00'
+        for kind in repair.KINDS:
+            captures[0]['charts'][kind]['sourceAt']=scope['captures'][0]['sourceAt']
+        with self.assertRaises(ValueError): repair.make_candidate(data,scope,captures)
+
     def test_existing_valid_rank_wins_and_conflict_reported(self):
         data,scope,captures=fixture()
         kind=repair.KINDS[0]
@@ -200,6 +216,26 @@ class RepairTransaction(unittest.TestCase):
         self.remote.replace.assert_not_called()
         self.assertEqual(self.files[self.current],self.before)
         self.assertNotIn(self.lock,self.files)
+
+    def test_protected_change_after_write_retains_lock_without_unsafe_rollback(self):
+        changed={'previous':'changed','router':'same'}
+        self.observer.side_effect=lambda remote,own_lock=None:(self.files[self.current],self.data,changed)
+        result={}
+        with self.assertRaises(ValueError): self.run_apply(result=result)
+        self.assertFalse(result['verifiedReadback'])
+        self.assertTrue(result['lockRetainedOrUnknown'])
+        self.assertFalse(result['lockReleased'])
+        self.assertEqual(self.remote.replace.call_count,1)
+        self.assertIn(self.lock,self.files)
+
+    def test_unverified_lock_return_is_not_success(self):
+        self.remote.remove_own.side_effect=IOError('uncertain release')
+        result={}
+        with self.assertRaises(ValueError): self.run_apply(result=result)
+        self.assertTrue(result['verifiedReadback'])
+        self.assertFalse(result['lockReleased'])
+        self.assertTrue(result['lockRetainedOrUnknown'])
+        self.assertNotEqual(result.get('status'),'history_published_and_verified')
 
     def test_failed_replace_with_unknown_state_retains_owned_lock(self):
         def bad(p,v,expected):

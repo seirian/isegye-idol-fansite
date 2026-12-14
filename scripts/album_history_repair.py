@@ -138,14 +138,12 @@ def read_sources(scope, folder, at):
     proofs = json.loads((folder/PROOF).read_bytes())
     require(isinstance(proofs, list) and len(proofs) == len(scope['captures']),
             'Source proof count differs')
-    return [verified_capture((folder/f"capture-{spec['runId']}.zip").read_bytes(),
-            spec, proof, at) for spec, proof in zip(scope['captures'], proofs)
-            if require_or_true(proof['runId'] == spec['runId'])]
-
-
-def require_or_true(ok):
-    require(ok, 'Source proof order differs')
-    return True
+    result = []
+    for spec, proof in zip(scope['captures'], proofs):
+        require(proof['runId'] == spec['runId'], 'Source proof order differs')
+        result.append(verified_capture((folder/f"capture-{spec['runId']}.zip").read_bytes(),
+                                      spec, proof, at))
+    return result
 
 
 def valid_observation(point, track_id):
@@ -184,6 +182,8 @@ def make_candidate(data, scope, captures):
              'rankedPoints': 0, 'outPoints': 0, 'sourceHours': []}
     for spec, captured in zip(scope['captures'], captures):
         stamp = clock(spec['sourceAt'])
+        require(allowed(stamp) and stamp == stamp.replace(minute=0,second=0,microsecond=0),
+                'Unapproved source hour')
         require(captured.get('status') == 'complete' and set(captured['charts']) == set(KINDS)
                 and captured.get('runId') == spec['runId'] and
                 captured.get('runAttempt') == spec['runAttempt'], 'Capture identity differs')
@@ -249,25 +249,41 @@ def observe(remote, own_lock=None):
     from daily_albums import asset_entries, validate
     router, release, release_path = runtime.active(remote)
     runtime.owned(remote)
+    directory = remote.info(runtime.DIR)
+    require(directory is not None and stat.S_IMODE(directory.st_mode) == 0o700,
+            'Album directory is not private')
     lock_path = runtime.path('.lock')
     if own_lock is None:
         require(remote.info(lock_path) is None, 'Album lock already present')
     else:
         require(remote.read(lock_path) == own_lock, 'Repair lock ownership changed')
+    modes = {}
+    for name in ('.owner', 'current.json', 'previous.json'):
+        info = remote.info(runtime.path(name))
+        require(info is not None or name == 'previous.json', 'Existing feed file missing')
+        modes[name] = None if info is None else stat.S_IMODE(info.st_mode)
+        require(info is None or modes[name] == 0o600, 'Existing feed file is not private')
     raw = remote.read(runtime.path('current.json'))
     require(isinstance(raw, bytes) and 0 < len(raw) <= MAX_BYTES, 'Existing feed missing')
     data = validate(runtime.decode(raw), exact=True)
     require(data.get('feed') == 'daily-albums', 'Wrong feed')
     assets = {}
-    for sha in sorted(asset_entries(data)):
+    entries = asset_entries(data)
+    if entries:
+        remote.directory(runtime.path('assets'))
+    for sha in sorted(entries):
         path = runtime.path('assets/'+sha+'.webp')
+        info = remote.info(path)
+        require(info is not None and stat.S_IMODE(info.st_mode) == 0o600,
+                'Existing album asset is not private')
         assets[sha] = digest(runtime.image_bytes(remote.read(path), sha))
     protected = {'router': digest(router), 'release': release,
         'buildInfo': sha_or_none(remote.read(release_path+'/build-info.json')),
         'owner': sha_or_none(remote.read(runtime.path('.owner'))),
         'siteOwner': sha_or_none(remote.read(runtime.d.ROOT+'/.isegye-owner')),
         'previous': sha_or_none(remote.read(runtime.path('previous.json'))),
-        'assets': assets, 'sharedProtected': remote.snapshot()}
+        'assets': assets, 'fileModes': modes, 'directoryMode': 0o700,
+        'sharedProtected': remote.snapshot()}
     require(runtime.active(remote)[0] == router and remote.read(runtime.path('current.json')) == raw,
             'Live snapshot changed during inspection')
     if own_lock is None:
@@ -306,6 +322,7 @@ def apply(remote, scope, scope_sha, captures, commit, approved, report):
     """Apply only the exact reviewed read-only plan. No retry or foreign unlock."""
     import album_runtime as runtime
     lock_path, current_path = runtime.path('.lock'), runtime.path('current.json')
+    report['stage'] = 'apply_preflight'
     evidence, before, after = plan(remote, scope, scope_sha, captures, commit)
     require(approved.get('status') == 'audit_ready' and approved.get('mode') == 'audit'
             and approved.get('remoteWrites') is False and approved.get('evidence') == evidence
@@ -313,21 +330,27 @@ def apply(remote, scope, scope_sha, captures, commit, approved, report):
             'Reviewed candidate or live base differs; new audit required')
     report.update(evidence=evidence, remoteWrites=False, publicationAttempted=False,
                   verifiedReadback=False, protectedFilesUnchanged=False,
-                  rollbackVerified=False, lockReleased=False, lockRetainedOrUnknown=False)
+                  rollbackVerified=False, lockAcquired=False, lockReleased=False,
+                  lockRetainedOrUnknown=False)
     token = os.urandom(32)
     safe_release = False
     try:
+        report['stage'] = 'lock'
         require(allowed() and remote.info(lock_path) is None, 'Repair no longer allowed or lock present')
         report['remoteWrites'] = True  # attempted; may be uncertain after disconnect
         remote.new(lock_path, token)
         remote.s.chmod(lock_path, 0o600)
         require(remote.read(lock_path) == token, 'Repair lock not verified')
+        report['lockAcquired'] = True
+        report['stage'] = 'locked_preflight'
         locked, old, new = plan(remote, scope, scope_sha, captures, commit, token)
         require(locked == evidence and old == before and new == after and allowed(),
                 'Live evidence changed after lock acquisition')
+        report['stage'] = 'publish'
         report['publicationAttempted'] = True
         remote.replace(current_path, after, before)
         remote.s.chmod(current_path, 0o600)
+        report['stage'] = 'readback'
         current, _, protected = observe(remote, token)
         require(current == after and protected == evidence['protected'], 'Readback or protected files differ')
         report.update(verifiedReadback=True, protectedFilesUnchanged=True)
@@ -357,12 +380,15 @@ def apply(remote, scope, scope_sha, captures, commit, approved, report):
                 remote.remove_own(lock_path, token)
                 report['lockReleased'] = remote.info(lock_path) is None
             if report['remoteWrites'] and not report['lockReleased']:
-                report['lockRetainedOrUnknown'] = remote.info(lock_path) is not None
+                # Even a failed return request followed by absence is not a
+                # successful release receipt; record the remaining uncertainty.
+                report['lockRetainedOrUnknown'] = True
         except Exception:
             report['lockRetainedOrUnknown'] = True
+    report['stage'] = 'lock_return'
     require(report['verifiedReadback'] and report['protectedFilesUnchanged'] and report['lockReleased'],
             'Repair or lock return not fully verified')
-    report['status'] = 'history_published_and_verified'
+    report.update(status='history_published_and_verified', stage='complete')
     return report
 
 
@@ -410,11 +436,14 @@ def prepare(mode, scope, commit, current_run, artifact_id, approved_digest):
     deadline = time.monotonic()+120
     def getter(path, binary=False):
         return request(API+path, token, binary=binary, deadline=deadline)
-    require(getter('/git/ref/heads/main').get('object', {}).get('sha') == commit, 'Main moved')
-    retrieve_sources(scope, getter, now(), WORK)
     if mode == 'apply':
         require(type(artifact_id) is int and artifact_id > 0
                 and re.fullmatch('sha256:[0-9a-f]{64}', approved_digest), 'Explicit audit artifact and digest required')
+    else:
+        require(artifact_id == 0 and not approved_digest, 'Audit cannot carry apply inputs')
+    require(getter('/git/ref/heads/main').get('object', {}).get('sha') == commit, 'Main moved')
+    retrieve_sources(scope, getter, now(), WORK)
+    if mode == 'apply':
         metadata = getter(f'/actions/artifacts/{artifact_id}')
         audit_id = metadata.get('workflow_run', {}).get('id')
         require(type(audit_id) is int and audit_id > 0 and audit_id != current_run, 'Distinct audit run required')
@@ -427,8 +456,6 @@ def prepare(mode, scope, commit, current_run, artifact_id, approved_digest):
                 'Audit report clock outside original execution')
         (WORK/'approved-audit.zip').write_bytes(raw)
         (WORK/'approved-audit-id.json').write_bytes(encoded({'runId': audit_id, 'artifactId': artifact_id}))
-    else:
-        require(artifact_id == 0 and not approved_digest, 'Audit cannot carry apply inputs')
     require(getter('/git/ref/heads/main').get('object', {}).get('sha') == commit, 'Main moved during preparation')
 
 
@@ -446,7 +473,7 @@ def main():
         return 0
     report = {'schemaVersion': 1, 'status': 'failed', 'mode': args.mode, 'runId': run_id,
               'runAttempt': 1, 'commit': commit, 'checkedAt': now().isoformat(),
-              'remoteWrites': False, 'accountStoreAccessed': False}
+              'remoteWrites': False, 'accountStoreAccessed': False, 'stage': 'source_validation'}
     try:
         captures = read_sources(scope, WORK, now())
         approved = None
@@ -457,14 +484,17 @@ def main():
             approved = read_audit_zip((WORK/'approved-audit.zip').read_bytes(), args.audit_digest,
                                       commit, identity['runId'], now())
             report.update(approvedAuditArtifactId=args.audit_id, approvedAuditDigest=args.audit_digest)
+        report['stage'] = 'connect'
         from album_runtime import connection
         password = os.environ.pop('ISEGYE_SFTP_PASSWORD', '')
         with night_deadline(), connection(password) as remote:
             if args.mode == 'audit':
+                report['stage'] = 'read_only_audit'
                 outcome, before, after = audit(remote, scope, scope_sha, captures, commit)
                 report.update(outcome)
                 (ROOT/BEFORE).write_bytes(before)
                 (ROOT/AFTER).write_bytes(after)
+                report['stage'] = 'complete'
             else:
                 apply(remote, scope, scope_sha, captures, commit, approved, report)
     except Exception as exc:

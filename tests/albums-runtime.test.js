@@ -53,3 +53,14 @@ test('intentional night hours are excluded from UI missing count',()=>{
   const {ctx,data}=freshnessFixture();data.hourlyCoverage.charts.melon_hot100.missingSlots=['2026-11-10T16:00:00Z','2026-11-10T21:00:00Z','2026-11-10T14:00:00Z'];
   assert.equal(ctx.albumFreshness(data,'melon_hot100',Date.parse('2026-11-10T22:20:00Z')).missing,1);
 });
+test('history-only repair with unchanged collection timestamp is accepted without claiming fresh chart',()=>{
+  const {ctx,data}=fixture();
+  ctx.albumInsights.generatedAt=data.generatedAt;
+  data.domesticCharts={melon_top100:{state:'ok',updatedAt:'2026-12-08T12:00:00Z'}};
+  data.publication={publishedAt:'2026-12-08T12:10:00Z'};
+  data.tracks.rebels.charts={melon_top100:[{at:'2026-12-14T01:00:00Z',trackId:'123',rank:10,status:'ranked'}]};
+  assert.equal(ctx.albumAcceptRuntime(data),true);
+  const health=ctx.albumFreshness(data,'melon_top100',Date.parse('2026-12-14T10:30:00Z'));
+  assert.equal(health.state,'delayed');
+  assert.equal(health.publishedAt,Date.parse(data.publication.publishedAt));
+});
