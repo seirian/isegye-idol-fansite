@@ -9,6 +9,7 @@ from urllib.request import Request, build_opener, HTTPRedirectHandler
 from urllib.parse import urlparse, urlencode, urljoin
 from bs4 import BeautifulSoup
 import hashlib, io, json, re, time
+from album_source_errors import diagnostic
 
 ROOT = Path(__file__).resolve().parents[1]
 KST = timezone(timedelta(hours=9))
@@ -184,7 +185,7 @@ def collect(result,previous,chart_kinds=None):
             try:
                 ids=search_albums(fetch(SEARCH[provider]+urlencode({'q':term})[2:]),provider,artist)
                 if not ids:raise ValueError('No exact artist album results')
-            except Exception as exc:errors.append({'artist':artist,'error':type(exc).__name__})
+            except Exception as exc:errors.append({'artist':artist,**diagnostic(exc)})
             # Exact reviewed album URLs remain usable even when search indexing lags.
             if provider=='melon' and artist=='group':
                 ids=list(dict.fromkeys(ids+[r['melonAlbumId'] for r in releases(ROOT)]))
@@ -192,7 +193,7 @@ def collect(result,previous,chart_kinds=None):
                 if ident in fetched:continue
                 fetched.add(ident)
                 try:rows.extend(parse_album(fetch(ALBUM_URLS[provider]+ident),provider,ident))
-                except Exception as exc:errors.append({'albumId':ident,'error':type(exc).__name__})
+                except Exception as exc:errors.append({'albumId':ident,**diagnostic(exc)})
         allrows[provider]=rows;count=0
         for song in songs:
             row=match(song,rows);item=result['tracks'][song['id']]
@@ -215,10 +216,10 @@ def collect(result,previous,chart_kinds=None):
             ident=item.get('melon',{}).get('trackId')
             if ident in likes:item['melon']['likes']=likes[ident];item['melon']['likesSource']='public_json'
         report['melonLikes']={'state':'ok','matched':len(likes)}
-    except Exception as exc:report['melonLikes']={'state':'error','error':type(exc).__name__}
+    except Exception as exc:report['melonLikes']={'state':'error',**diagnostic(exc)}
     for kind,(provider,url,limit) in CHARTS.items():
         if chart_kinds is not None and kind not in chart_kinds:continue
-        ranks={};at=stamp;state='error'
+        ranks={};at=stamp;state='error';failure={}
         try:
             if provider=='genie':
                 pages=[chart_rows(fetch(url+str(i)),provider,now,50) for i in range(1,5)]
@@ -230,9 +231,10 @@ def collect(result,previous,chart_kinds=None):
             else:ranks,at=chart_rows(fetch(url),provider,now)
             if set(ranks.values())!=set(range(1,limit+1)):raise ValueError('Missing ranks')
             state='ok'
-        except Exception as exc:report['charts'][kind]={'error':type(exc).__name__}
-        result['domesticCharts'][kind]={'state':state,'checkedAt':stamp,'updatedAt':at,'source':url+'1' if provider=='genie' else url,'limit':limit,'sourceType':'public_chart'}
-        report['charts'][kind]={**result['domesticCharts'][kind],**report['charts'].get(kind,{})}
+        except Exception as exc:failure=diagnostic(exc)
+        # A failed request has an attempt clock but no newly observed source clock.
+        result['domesticCharts'][kind]={'state':state,'checkedAt':stamp,'updatedAt':at if state=='ok' else None,'source':url+'1' if provider=='genie' else url,'limit':limit,'sourceType':'public_chart',**failure}
+        report['charts'][kind]=dict(result['domesticCharts'][kind])
         for sid,item in result['tracks'].items():
             ident=item.get(provider,{}).get('trackId')
             if not ident:continue

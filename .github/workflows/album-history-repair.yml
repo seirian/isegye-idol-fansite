@@ -53,14 +53,11 @@ jobs:
         env:
           ISEGYE_SFTP_PASSWORD: ${{ secrets.ISEGYE_SFTP_PASSWORD }}
         run: /tmp/album-history-repair/bin/python scripts/album_history_repair.py execute --mode "$REPAIR_MODE" --audit-id "$APPROVED_AUDIT_ID" --audit-digest "$APPROVED_AUDIT_DIGEST"
-      - name: Preserve immutable evidence and original rollback bytes
+      - name: Preserve bounded audit or publication evidence only
         if: always()
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         with:
           name: album-history-repair-${{ github.run_id }}-${{ github.run_attempt }}
-          path: |
-            album-history-repair-report.json
-            album-history-repair-before.json
-            album-history-repair-after.json
+          path: album-history-repair-report.json
           retention-days: 30
           if-no-files-found: warn

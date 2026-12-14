@@ -27,8 +27,6 @@ WORKFLOW = '.github/workflows/album-history-repair.yml'
 MANIFEST = ROOT/'catalog/album-history-repair-20261214.json'
 WORK = ROOT/'album-history-repair-work'
 REPORT = 'album-history-repair-report.json'
-BEFORE = 'album-history-repair-before.json'
-AFTER = 'album-history-repair-after.json'
 PROOF = 'source-proof.json'
 MAX_BYTES = 8_000_000
 MAX_AGE = timedelta(days=30)
@@ -305,7 +303,8 @@ def plan(remote, scope, scope_sha, captures, commit, own_lock=None):
     require(len(after) <= MAX_BYTES, 'History candidate exceeds feed budget')
     evidence = {'commit': commit, 'manifestSha256': scope_sha, 'beforeSha256': digest(before),
                 'candidateSha256': digest(after), 'protected': protected, 'stats': stats,
-                'collectionGeneratedAt': data['generatedAt'], 'existingPublication': data.get('publication')}
+                'collectionGeneratedAt': clock(data['generatedAt']).isoformat(),
+                'existingPublicationSha256': digest(encoded(data.get('publication')))}
     return evidence, before, after
 
 
@@ -318,7 +317,59 @@ def audit(remote, scope, scope_sha, captures, commit):
             'accountStoreAccessed': False, 'evidence': evidence}, before, after
 
 
-def apply(remote, scope, scope_sha, captures, commit, approved, report):
+def private_bytes(remote, path, expected):
+    """Read and verify an existing private regular file through the owned transport."""
+    info = remote.info(path)
+    require(info is not None and stat.S_ISREG(info.st_mode)
+            and stat.S_IMODE(info.st_mode) == 0o600 and remote.read(path) == expected,
+            'Private file verification failed')
+
+
+def store_backup(remote, before, report):
+    """Retain exact rollback bytes in the private feed; never overwrite a backup."""
+    import album_runtime as runtime
+    name = '.history-repair-49258105181-before-'+digest(before)+'.json'
+    path = runtime.DIR+'/'+name
+    report.update(backupAttempted=True, backupVerified=False,
+                  backupName=name, backupSha256=digest(before))
+    if remote.info(path) is None:
+        remote.new(path, before)
+        remote.s.chmod(path, 0o600)
+    private_bytes(remote, path, before)
+    report['backupVerified'] = True
+    return path
+
+
+def replace_private(remote, data, expected, report):
+    """Stage private bytes before atomic rename; never expose a 0644 live feed.
+
+    The parent is the verified 0700 owned album directory. The existing
+    transport creates an exclusive file and verifies bytes. Keep ambiguous
+    staging results for audit rather than guessing or deleting foreign files.
+    """
+    import album_runtime as runtime
+    path = runtime.path('current.json')
+    require(remote.read(path) == expected, 'Concurrent feed change')
+    temporary = path+'.tmp-history-'+os.urandom(16).hex()
+    report.update(stagingOutstanding=True, stagedName=temporary.rsplit('/',1)[1])
+    remote.new(temporary, data)
+    remote.s.chmod(temporary, 0o600)
+    private_bytes(remote, temporary, data)
+    require(remote.read(path) == expected, 'Concurrent feed change')
+    remote.s.posix_rename(temporary, path)
+    require(remote.info(temporary) is None, 'Staged file still present')
+    report['stagingOutstanding'] = False
+    private_bytes(remote, path, data)
+
+
+def assert_current_main(commit):
+    # Public fixed-repository API: no Actions token in the SFTP stage and no
+    # SFTP credential forwarded. An unavailable check stops before publication.
+    result = request(API+'/git/ref/heads/main', deadline=time.monotonic()+10)
+    require(result.get('object', {}).get('sha') == commit, 'Current main differs')
+
+
+def apply(remote, scope, scope_sha, captures, commit, approved, report, check_main=assert_current_main):
     """Apply only the exact reviewed read-only plan. No retry or foreign unlock."""
     import album_runtime as runtime
     lock_path, current_path = runtime.path('.lock'), runtime.path('current.json')
@@ -331,7 +382,8 @@ def apply(remote, scope, scope_sha, captures, commit, approved, report):
     report.update(evidence=evidence, remoteWrites=False, publicationAttempted=False,
                   verifiedReadback=False, protectedFilesUnchanged=False,
                   rollbackVerified=False, lockAcquired=False, lockReleased=False,
-                  lockRetainedOrUnknown=False)
+                  lockRetainedOrUnknown=False, backupAttempted=False,
+                  backupVerified=False, stagingOutstanding=False)
     token = os.urandom(32)
     safe_release = False
     try:
@@ -346,27 +398,35 @@ def apply(remote, scope, scope_sha, captures, commit, approved, report):
         locked, old, new = plan(remote, scope, scope_sha, captures, commit, token)
         require(locked == evidence and old == before and new == after and allowed(),
                 'Live evidence changed after lock acquisition')
+        report['stage'] = 'private_backup'
+        backup = store_backup(remote, before, report)
+        report['stage'] = 'main_and_write_preflight'
+        check_main(commit)
+        require(allowed() and remote.read(lock_path) == token, 'Repair no longer allowed or owned')
+        require(runtime.active(remote)[1] == evidence['protected']['release']
+                and remote.read(current_path) == before, 'Live feed or release changed')
         report['stage'] = 'publish'
         report['publicationAttempted'] = True
-        remote.replace(current_path, after, before)
-        remote.s.chmod(current_path, 0o600)
+        replace_private(remote, after, before, report)
         report['stage'] = 'readback'
         current, _, protected = observe(remote, token)
         require(current == after and protected == evidence['protected'], 'Readback or protected files differ')
+        private_bytes(remote, backup, before)
         report.update(verifiedReadback=True, protectedFilesUnchanged=True)
         safe_release = True
     except Exception:
         # Never reapply an uncertain remote write. Roll back only the exact own
         # candidate while owner, routing, protected files and existing backup agree.
         try:
-            if remote.read(lock_path) == token:
+            if (remote.read(lock_path) == token
+                    and not report['stagingOutstanding']
+                    and (not report['backupAttempted'] or report['backupVerified'])):
                 current, _, protected = observe(remote, token)
                 if current == before and protected == evidence['protected']:
                     safe_release = True
                 elif (report['publicationAttempted'] and current == after
-                        and protected == evidence['protected']):
-                    remote.replace(current_path, before, after)
-                    remote.s.chmod(current_path, 0o600)
+                        and report['backupVerified'] and protected == evidence['protected']):
+                    replace_private(remote, before, after, report)
                     old, _, original = observe(remote, token)
                     require(old == before and original == evidence['protected'], 'Rollback readback differs')
                     report['rollbackVerified'] = True
@@ -386,7 +446,8 @@ def apply(remote, scope, scope_sha, captures, commit, approved, report):
         except Exception:
             report['lockRetainedOrUnknown'] = True
     report['stage'] = 'lock_return'
-    require(report['verifiedReadback'] and report['protectedFilesUnchanged'] and report['lockReleased'],
+    require(report['verifiedReadback'] and report['protectedFilesUnchanged']
+            and report['backupVerified'] and not report['stagingOutstanding'] and report['lockReleased'],
             'Repair or lock return not fully verified')
     report.update(status='history_published_and_verified', stage='complete')
     return report
@@ -410,13 +471,11 @@ def read_audit_zip(raw, expected_digest, commit, run_id, at):
             and 'sha256:'+digest(raw) == expected_digest, 'Audit ZIP digest differs')
     with zipfile.ZipFile(BytesIO(raw)) as z:
         entries = z.infolist()
-        limits = {REPORT: 100_000, BEFORE: MAX_BYTES, AFTER: MAX_BYTES}
-        require(len(entries) == 3 and {i.filename for i in entries} == set(limits)
-                and all(0 < i.file_size <= limits[i.filename] and not i.is_dir()
-                    and not stat.S_ISLNK(i.external_attr >> 16) for i in entries), 'Unexpected audit ZIP')
+        require(len(entries) == 1 and entries[0].filename == REPORT
+                and 0 < entries[0].file_size <= 100_000 and not entries[0].is_dir()
+                and not stat.S_ISLNK(entries[0].external_attr >> 16), 'Unexpected audit ZIP')
         reviewed = json.loads(z.read(REPORT))
-        before, after = z.read(BEFORE), z.read(AFTER)
-    require(reviewed.get('schemaVersion') == 1 and reviewed.get('runId') == run_id
+    require(reviewed.get('schemaVersion') == 2 and reviewed.get('runId') == run_id
             and reviewed.get('runAttempt') == 1 and reviewed.get('commit') == commit
             and reviewed.get('status') == 'audit_ready' and reviewed.get('mode') == 'audit'
             and reviewed.get('remoteWrites') is False and reviewed.get('accountStoreAccessed') is False
@@ -424,9 +483,13 @@ def read_audit_zip(raw, expected_digest, commit, run_id, at):
     require(timedelta(0) <= at-clock(reviewed['checkedAt']) <= MAX_AUDIT_AGE,
             'Reviewed audit expired or future dated')
     ev = reviewed['evidence']
-    require(ev.get('commit') == commit and ev.get('beforeSha256') == digest(before)
-            and ev.get('candidateSha256') == digest(after) and before != after
-            and ev['stats']['conflicts'] == 0, 'Reviewed audit candidate differs')
+    require(ev.get('commit') == commit
+            and all(re.fullmatch('[0-9a-f]{64}', str(ev.get(k,'')))
+                    for k in ('beforeSha256','candidateSha256','manifestSha256'))
+            and ev['beforeSha256'] != ev['candidateSha256']
+            and ev['stats']['conflicts'] == 0
+            and 0 < ev['stats']['addedPoints']+ev['stats']['replacedErrorPoints'] <= 288,
+            'Reviewed audit candidate differs')
     return reviewed
 
 
@@ -468,13 +531,14 @@ def main():
     args = parser.parse_args()
     run_id, commit = workflow_identity()
     scope, scope_sha = manifest()
-    if args.phase == 'prepare':
-        prepare(args.mode, scope, commit, run_id, args.audit_id, args.audit_digest)
-        return 0
-    report = {'schemaVersion': 1, 'status': 'failed', 'mode': args.mode, 'runId': run_id,
+    report = {'schemaVersion': 2, 'status': 'failed', 'mode': args.mode, 'runId': run_id,
               'runAttempt': 1, 'commit': commit, 'checkedAt': now().isoformat(),
-              'remoteWrites': False, 'accountStoreAccessed': False, 'stage': 'source_validation'}
+              'remoteWrites': False, 'accountStoreAccessed': False,
+              'stage': 'source_preparation' if args.phase == 'prepare' else 'source_validation'}
     try:
+        if args.phase == 'prepare':
+            prepare(args.mode, scope, commit, run_id, args.audit_id, args.audit_digest)
+            return 0
         captures = read_sources(scope, WORK, now())
         approved = None
         if args.mode == 'apply':
@@ -484,16 +548,18 @@ def main():
             approved = read_audit_zip((WORK/'approved-audit.zip').read_bytes(), args.audit_digest,
                                       commit, identity['runId'], now())
             report.update(approvedAuditArtifactId=args.audit_id, approvedAuditDigest=args.audit_digest)
+        report['stage'] = 'current_main_check'
+        assert_current_main(commit)
         report['stage'] = 'connect'
         from album_runtime import connection
         password = os.environ.pop('ISEGYE_SFTP_PASSWORD', '')
         with night_deadline(), connection(password) as remote:
             if args.mode == 'audit':
                 report['stage'] = 'read_only_audit'
-                outcome, before, after = audit(remote, scope, scope_sha, captures, commit)
+                outcome, _, _ = audit(remote, scope, scope_sha, captures, commit)
                 report.update(outcome)
-                (ROOT/BEFORE).write_bytes(before)
-                (ROOT/AFTER).write_bytes(after)
+                # Public repository artifact contains only bounded evidence;
+                # never export the gated live feed or candidate bytes here.
                 report['stage'] = 'complete'
             else:
                 apply(remote, scope, scope_sha, captures, commit, approved, report)

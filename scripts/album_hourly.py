@@ -98,7 +98,9 @@ def coverage(data, at=None, hours=24):
             current_ok = chart.get('state') == 'ok' and updated == current and current in observed
         except (ValueError, TypeError, KeyError, AttributeError):
             current_ok = False
-        rows[kind] = {'sourceAt': chart.get('updatedAt'), 'current': current_ok,
+        rows[kind] = {'sourceAt': chart.get('updatedAt') if chart.get('state') == 'ok' else None,
+                      'sourceCheckedAt': chart.get('checkedAt'), 'sourceState': chart.get('state'),
+                      'current': current_ok,
                       'missingSlots': [t.isoformat() for t in expected if t not in observed]}
     return {'checkedAt': at.isoformat(), 'slot': current.isoformat(), 'policy': POLICY,
             'paused': not allowed(at), 'currentComplete': all(r['current'] for r in rows.values()),
@@ -127,11 +129,58 @@ def command(args, max_seconds):
     if code:
         raise RuntimeError('Collector failed')
 
+def collection_failure(data, source_health, current):
+    """Classify an incomplete candidate; only proven hour rollovers merit a retry.
+
+    A failed catalog, transport, identity, schema or clock validation is not
+    an ordinary delayed hourly chart. Never relax the mandatory publication gate.
+    """
+    missing = source_health.get('incompleteRequired', [])
+    charts = data.get('domesticCharts', {})
+    melon = data.get('providers', {}).get('melon', {})
+    classes = sorted({row.get('errorClass', 'unclassified') for row in melon.get('errors', [])
+                      if isinstance(row, dict)})
+    chart_errors = {kind: charts.get(kind, {}).get('errorClass', 'unclassified')
+                    for kind in KINDS if charts.get(kind, {}).get('state') != 'ok'}
+    result = {'retryable': False, 'incompleteRequired': list(missing),
+              'catalogErrorClasses': classes, 'chartErrorClasses': chart_errors}
+    if melon.get('state') == 'error' or any(str(x).startswith('melon:') for x in missing):
+        result['reason'] = 'mandatory_catalog_unverified'
+        return result
+    if chart_errors:
+        result['reason'] = 'mandatory_chart_request_or_validation_failed'
+        return result
+    if source_health.get('state') != 'complete' or missing:
+        result['reason'] = 'mandatory_source_validation_failed'
+        return result
+    try:
+        due = clock(current['slot'])
+        observed = {kind: clock(charts[kind]['updatedAt']) for kind in KINDS}
+        lagging = [kind for kind in KINDS if observed[kind] < due]
+        valid_delay = (bool(lagging) and all(stamp == slot(stamp) and
+                       allowed(stamp) and timedelta(0) <= due-stamp <= timedelta(hours=1)
+                       for stamp in observed.values()) and
+                       all(observed[kind].isoformat() not in current['charts'][kind]['missingSlots']
+                           for kind in lagging) and
+                       all(current['charts'][kind]['current'] for kind in KINDS
+                           if kind not in lagging))
+    except (ValueError, TypeError, KeyError, AttributeError):
+        valid_delay = False
+    result['reason'] = 'verified_previous_hour_waiting_for_update' if valid_delay else 'current_hour_coverage_unverified'
+    result['retryable'] = valid_delay
+    return result
+
+
 def collect(attempts=3):
     if not allowed():
         return {'status': 'paused', 'policy': POLICY}
-    command([sys.executable, 'scripts/check_album_release_videos.py'], 90)
     history = []
+    try:
+        command([sys.executable, 'scripts/check_album_release_videos.py'], 90)
+    except (RuntimeError, TimeoutError, OSError) as exc:
+        return {'status': 'failed', 'error': 'Mandatory release video verification failed',
+                'failureReason': 'release_video_verification_failed', 'attempts': history,
+                'errorType': type(exc).__name__}
     for attempt in range(1, attempts+1):
         if not allowed():
             return {'status': 'paused', 'policy': POLICY, 'attempts': history}
@@ -142,16 +191,29 @@ def collect(attempts=3):
             current = coverage(data)
             data['hourlyCoverage'] = current
             (ROOT/'albums/snapshot.json').write_text(json.dumps(data, ensure_ascii=False, separators=(',', ':'))+'\n')
-            good = health(data)['state'] == 'complete' and current['currentComplete']
-            history.append({'attempt': attempt, 'at': now().isoformat(), 'complete': good})
+            source_health = health(data)
+            good = source_health['state'] == 'complete' and current['currentComplete']
+            entry = {'attempt': attempt, 'at': now().isoformat(), 'complete': good}
+            history.append(entry)
             write_report('albums-coverage.json', current)
             if good:
                 return {'status': 'collected', 'attempts': history, 'sourceSlots': current['charts']}
-        except (RuntimeError, TimeoutError) as exc:
-            history.append({'attempt': attempt, 'at': now().isoformat(), 'error': type(exc).__name__})
+            failure = collection_failure(data, source_health, current)
+            entry['failure'] = failure
+            if not failure['retryable']:
+                return {'status': 'failed', 'error': 'Mandatory album sources not verified',
+                        'failureReason': failure['reason'], 'attempts': history}
+        except (RuntimeError, TimeoutError, OSError, ValueError, KeyError, TypeError) as exc:
+            history.append({'attempt': attempt, 'at': now().isoformat(), 'complete': False,
+                            'error': type(exc).__name__})
+            return {'status': 'failed', 'error': 'Album collection or candidate validation failed',
+                    'failureReason': 'collection_or_validation_error', 'attempts': history}
         if attempt < attempts and remaining() > 20:
             time.sleep(20)
-    return {'status': 'failed', 'error': 'Current-hour mandatory chart not verified', 'attempts': history}
+        else:
+            break
+    return {'status': 'failed', 'error': 'Current-hour mandatory chart not verified',
+            'failureReason': 'verified_source_hour_retry_budget_exhausted', 'attempts': history}
 
 def main():
     parser = argparse.ArgumentParser()

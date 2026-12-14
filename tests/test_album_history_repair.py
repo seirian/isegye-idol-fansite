@@ -3,6 +3,8 @@ from copy import deepcopy
 from datetime import datetime, timedelta, timezone
 from io import BytesIO
 from pathlib import Path
+from types import SimpleNamespace
+import stat
 import json
 import sys
 import unittest
@@ -127,16 +129,14 @@ class HistoryCandidate(unittest.TestCase):
 
     def test_audit_zip_binding_and_expiry(self):
         before,after=b'old',b'new'
-        report={'schemaVersion':1,'mode':'audit','status':'audit_ready','runId':99,'runAttempt':1,
+        report={'schemaVersion':2,'mode':'audit','status':'audit_ready','runId':99,'runAttempt':1,
                 'commit':SHA,'remoteWrites':False,'accountStoreAccessed':False,'lockCreated':False,
                 'checkedAt':AT.isoformat(),'evidence':{'commit':SHA,
                 'beforeSha256':repair.digest(before),'candidateSha256':repair.digest(after),
-                'stats':{'conflicts':0}}}
+                'manifestSha256':'b'*64,'stats':{'conflicts':0,'addedPoints':2,'replacedErrorPoints':0}}}
         buffer=BytesIO()
         with zipfile.ZipFile(buffer,'w') as z:
             z.writestr(repair.REPORT,json.dumps(report))
-            z.writestr(repair.BEFORE,before)
-            z.writestr(repair.AFTER,after)
         raw=buffer.getvalue();sha='sha256:'+repair.digest(raw)
         self.assertEqual(repair.read_audit_zip(raw,sha,SHA,99,AT),report)
         for args in [('sha256:'+'0'*64,SHA,99,AT),(sha,'b'*40,99,AT),
@@ -152,6 +152,36 @@ class HistoryCandidate(unittest.TestCase):
         self.assertIn('github.run_attempt == 1',w)
         self.assertIn('environment: production',w)
         self.assertNotIn('ISEGYE_SFTP_PASSWORD',w.split('name: Audit existing feed')[0])
+        self.assertIn('path: album-history-repair-report.json',w)
+        self.assertNotIn('album-history-repair-before.json',w)
+        self.assertNotIn('album-history-repair-after.json',w)
+
+    def test_audit_archive_refuses_raw_feed_members(self):
+        buf=BytesIO()
+        with zipfile.ZipFile(buf,'w') as z:
+            z.writestr(repair.REPORT,'{}')
+            z.writestr('raw-feed.json','{}')
+        raw=buf.getvalue()
+        with self.assertRaises(ValueError):
+            repair.read_audit_zip(raw,'sha256:'+repair.digest(raw),SHA,99,AT)
+
+    def test_exact_artifact_rejects_incomplete_inventory_and_wrong_bytes(self):
+        raw=b'fixture'
+        sha='sha256:'+repair.digest(raw)
+        item={'id':77,'name':'expected','expired':False,'digest':sha,
+              'size_in_bytes':len(raw),'workflow_run':{'id':99,'head_sha':SHA,'head_branch':'main'}}
+        for count,returned in ((2,raw),(1,b'corrupt')):
+            getter=Mock(side_effect=[{'artifacts':[item],'total_count':count},returned])
+            with self.assertRaises(ValueError):
+                repair.exact_artifact(getter,99,'expected',77,SHA,sha)
+        getter=Mock(side_effect=[{'artifacts':[item],'total_count':1},raw])
+        self.assertEqual(repair.exact_artifact(getter,99,'expected',77,SHA,sha),raw)
+
+    def test_main_check_rejects_moved_ref_without_credentials(self):
+        with patch.object(repair,'request',return_value={'object':{'sha':'b'*40}}) as reader:
+            with self.assertRaises(ValueError):repair.assert_current_main(SHA)
+        self.assertEqual(reader.call_args.args,(repair.API+'/git/ref/heads/main',))
+        self.assertNotIn('token',reader.call_args.kwargs)
 
 
 class RepairTransaction(unittest.TestCase):
@@ -159,7 +189,7 @@ class RepairTransaction(unittest.TestCase):
         self.data,self.scope,self.captures=fixture()
         self.before=b'original-feed'
         self.after=b'reviewed-history'
-        self.protected={'previous':'unchanged','router':'same'}
+        self.protected={'previous':'unchanged','router':'same','release':'rfixture'}
         self.evidence={'commit':SHA,'beforeSha256':repair.digest(self.before),
                        'candidateSha256':repair.digest(self.after),'protected':self.protected,
                        'stats':{'conflicts':0,'addedPoints':2,'replacedErrorPoints':0}}
@@ -167,7 +197,7 @@ class RepairTransaction(unittest.TestCase):
         self.remote=Mock()
         self.lock=runtime.path('.lock');self.current=runtime.path('current.json')
         self.files={self.current:self.before}
-        self.remote.info.side_effect=lambda p: object() if p in self.files else None
+        self.remote.info.side_effect=lambda p: SimpleNamespace(st_mode=stat.S_IFREG|0o600) if p in self.files else None
         self.remote.read.side_effect=lambda p:self.files.get(p)
         self.remote.new.side_effect=lambda p,v:self.files.__setitem__(p,v)
         self.remote.remove_own.side_effect=lambda p,v:self.files.pop(p) if self.files[p]==v else None
@@ -175,6 +205,10 @@ class RepairTransaction(unittest.TestCase):
             if self.files[p]!=expected:raise ValueError('CAS mismatch')
             self.files[p]=v
         self.remote.replace.side_effect=replace
+        self.enterContext(patch.object(repair,'replace_private',
+            side_effect=lambda remote,data,expected,report:remote.replace(self.current,data,expected)))
+        self.enterContext(patch.object(runtime,'active',return_value=(b'router','rfixture','unused')))
+        self.check_main=Mock()
         self.enterContext(patch.object(repair,'allowed',return_value=True))
         self.enterContext(patch.object(repair,'plan',return_value=(self.evidence,self.before,self.after)))
         self.observer=self.enterContext(patch.object(repair,'observe',
@@ -183,7 +217,7 @@ class RepairTransaction(unittest.TestCase):
     def run_apply(self, approval=None, result=None):
         return repair.apply(self.remote,self.scope,'b'*64,self.captures,SHA,
                             self.approved if approval is None else approval,
-                            {} if result is None else result)
+                            {} if result is None else result, check_main=self.check_main)
 
     def test_no_write_without_exact_approval(self):
         with self.assertRaises(ValueError):self.run_apply({'mode':'audit','status':'audit_ready',
@@ -197,9 +231,30 @@ class RepairTransaction(unittest.TestCase):
         self.assertTrue(result['verifiedReadback'])
         self.assertTrue(result['protectedFilesUnchanged'])
         self.assertTrue(result['lockReleased'])
+        self.assertTrue(result['backupVerified'])
+        self.assertEqual(self.files[runtime.DIR+'/'+result['backupName']],self.before)
         self.assertEqual(self.files[self.current],self.after)
         self.assertNotIn(self.lock,self.files)
         self.assertEqual(self.remote.replace.call_count,1)
+
+    def test_changed_main_before_publish_refuses_write(self):
+        self.check_main.side_effect=ValueError('main moved')
+        result={}
+        with self.assertRaises(ValueError):self.run_apply(result=result)
+        self.assertTrue(result['backupVerified'])
+        self.assertTrue(result['lockReleased'])
+        self.remote.replace.assert_not_called()
+        self.assertEqual(self.files[self.current],self.before)
+
+    def test_unverified_backup_blocks_publication_and_retains_lock(self):
+        result={}
+        with patch.object(repair,'private_bytes',side_effect=ValueError('backup mismatch')):
+            with self.assertRaises(ValueError):self.run_apply(result=result)
+        self.assertTrue(result['backupAttempted'])
+        self.assertFalse(result['backupVerified'])
+        self.assertTrue(result['lockRetainedOrUnknown'])
+        self.remote.replace.assert_not_called()
+        self.assertIn(self.lock,self.files)
 
     def test_foreign_lock_never_removed(self):
         self.files[self.lock]=b'foreign'
@@ -263,6 +318,55 @@ class RepairTransaction(unittest.TestCase):
         self.assertTrue(result['rollbackVerified'])
         self.assertTrue(result['lockReleased'])
         self.assertEqual(self.files[self.current],self.before)
+
+
+class PrivateStaging(unittest.TestCase):
+    def setUp(self):
+        self.remote=Mock()
+        self.current=runtime.path('current.json')
+        self.files={self.current:b'before'}
+        self.modes={self.current:0o600}
+        self.remote.read.side_effect=lambda p:self.files.get(p)
+        self.remote.info.side_effect=lambda p: SimpleNamespace(st_mode=stat.S_IFREG|self.modes[p]) if p in self.files else None
+        def create(p,v):
+            if p in self.files:raise ValueError('existing')
+            self.files[p]=v
+            self.modes[p]=0o644
+        self.remote.new.side_effect=create
+        self.remote.s.chmod.side_effect=lambda p,m:self.modes.__setitem__(p,m)
+        def rename(src,dst):
+            self.assertEqual(self.modes[src],0o600)
+            self.files[dst]=self.files.pop(src)
+            self.modes[dst]=self.modes.pop(src)
+        self.remote.s.posix_rename.side_effect=rename
+
+    def test_private_mode_precedes_atomic_activation(self):
+        result={}
+        repair.replace_private(self.remote,b'after',b'before',result)
+        self.assertEqual(self.files[self.current],b'after')
+        self.assertEqual(self.modes[self.current],0o600)
+        self.assertFalse(result['stagingOutstanding'])
+
+    def test_bad_staging_permissions_never_rename(self):
+        self.remote.s.chmod.side_effect=lambda p,m:None
+        result={}
+        with self.assertRaises(ValueError):
+            repair.replace_private(self.remote,b'after',b'before',result)
+        self.remote.s.posix_rename.assert_not_called()
+        self.assertEqual(self.files[self.current],b'before')
+        self.assertTrue(result['stagingOutstanding'])
+
+    def test_existing_backup_not_overwritten(self):
+        before=b'before'
+        name=runtime.DIR+'/.history-repair-49258105181-before-'+repair.digest(before)+'.json'
+        self.files[name]=b'other'
+        self.modes[name]=0o600
+        result={}
+        with self.assertRaises(ValueError):repair.store_backup(self.remote,before,result)
+        self.remote.new.assert_not_called()
+        self.assertEqual(self.files[name],b'other')
+        self.assertFalse(result['backupVerified'])
+
 
 
 if __name__=='__main__':
