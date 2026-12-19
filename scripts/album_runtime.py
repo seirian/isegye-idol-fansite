@@ -26,12 +26,33 @@ def path(name):
               or re.fullmatch(r'assets/[0-9a-f]{64}\.webp', name), 'Unexpected album feed path')
     return DIR+'/'+name
 
-def active(remote):
+def active(remote, *, production_fence=None):
     remote.directory('/web'); remote.directory(d.ROOT)
     d.require(remote.read(d.ROOT+'/.isegye-owner') == d.OWNER, 'Wrong site owner')
-    from production_lock import assert_no_recovery
-    assert_no_recovery(remote)
-    d.require(remote.info(d.ROOT+'/.deploy-lock') is None, 'Production deployment in progress')
+    import production_lock as locks
+    locks.assert_no_recovery(remote)
+    if production_fence is None:
+        d.require(remote.info(locks.LOCK) is None, 'Production deployment in progress')
+    else:
+        # Only an attributable, still-owned local history fence is permitted.
+        # Ordinary Actions and all other callers still require absence.
+        fence = production_fence
+        d.require(isinstance(fence, locks.HeldLock) and fence.path == locks.LOCK
+                  and not fence.released and fence.owner.get('ref') == 'local'
+                  and fence.owner.get('runId') is None and fence.owner.get('runAttempt') is None
+                  and fence.owner.get('workflowRef') == 'local' and fence.owner.get('repository') == locks.REPO
+                  and re.fullmatch(r'[0-9a-f]{40}', fence.owner.get('commit') or '')
+                  and fence.owner.get('purpose') == 'local_album_history_repair'
+                  and fence.raw == locks.encoded(fence.owner),
+                  'Invalid local production fence')
+        remote.directory(locks.LOCK)
+        import stat
+        directory, marker = remote.info(locks.LOCK), remote.info(locks.LOCK+'/'+locks.OWNER_NAME)
+        d.require(directory is not None and stat.S_IMODE(directory.st_mode) == 0o700
+                  and marker is not None and stat.S_ISREG(marker.st_mode)
+                  and stat.S_IMODE(marker.st_mode) == 0o600
+                  and remote.read(locks.LOCK+'/'+locks.OWNER_NAME) == fence.raw,
+                  'Local production fence ownership changed')
     router = remote.read(d.ROOT+'/.htaccess'); rid, gated = routing.release_of(router)
     d.require(gated, 'Existing access gate required')
     release = d.ROOT+'/_isegye_releases/'+rid
@@ -160,13 +181,23 @@ def publish(remote, data, transaction=None, progress=None):
 
 @contextmanager
 def connection(password=None, progress=None):
+    # Preserve the Actions entry point's existing repository/ref/pause checks.
+    password = password if password is not None else os.environ.pop('ISEGYE_SFTP_PASSWORD', '')
+    d.require(os.getenv('GITHUB_REF') == 'refs/heads/main'
+              and os.getenv('GITHUB_REPOSITORY') == 'seirian/isegye-idol-fansite', 'Main repository only')
+    d.require(os.getenv('PRODUCTION_PAUSED') != 'true'
+              and os.getenv('ISEGYE_ALBUMS_PAUSED') != 'true' and bool(password), 'Paused or missing credential')
+    with _pinned_connection(password, progress) as remote:
+        yield remote
+
+
+@contextmanager
+def _pinned_connection(password, progress=None):
+    """Transport only; callers enforce their own independently verified entry policy."""
     progress = progress if progress is not None else {}
-    resources = []; password = password if password is not None else os.environ.pop('ISEGYE_SFTP_PASSWORD', '')
+    resources = []
+    d.require(bool(password), 'Missing credential')
     try:
-        d.require(os.getenv('GITHUB_REF') == 'refs/heads/main'
-                  and os.getenv('GITHUB_REPOSITORY') == 'seirian/isegye-idol-fansite', 'Main repository only')
-        d.require(os.getenv('PRODUCTION_PAUSED') != 'true'
-                  and os.getenv('ISEGYE_ALBUMS_PAUSED') != 'true' and bool(password), 'Paused or missing credential')
         import paramiko
         from deploy_verified_albums import VerifiedTransferRemote
         progress['stage'] = 'connect'

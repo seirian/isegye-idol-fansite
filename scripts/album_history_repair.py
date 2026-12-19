@@ -242,10 +242,16 @@ def make_candidate(data, scope, captures):
     return candidate, stats
 
 
-def observe(remote, own_lock=None):
+def active_release(remote, production_fence=None):
+    import album_runtime as runtime
+    return (runtime.active(remote) if production_fence is None else
+            runtime.active(remote, production_fence=production_fence))
+
+
+def observe(remote, own_lock=None, *, production_fence=None):
     import album_runtime as runtime
     from daily_albums import asset_entries, validate
-    router, release, release_path = runtime.active(remote)
+    router, release, release_path = active_release(remote, production_fence)
     runtime.owned(remote)
     directory = remote.info(runtime.DIR)
     require(directory is not None and stat.S_IMODE(directory.st_mode) == 0o700,
@@ -282,7 +288,7 @@ def observe(remote, own_lock=None):
         'previous': sha_or_none(remote.read(runtime.path('previous.json'))),
         'assets': assets, 'fileModes': modes, 'directoryMode': 0o700,
         'sharedProtected': remote.snapshot()}
-    require(runtime.active(remote)[0] == router and remote.read(runtime.path('current.json')) == raw,
+    require(active_release(remote, production_fence)[0] == router and remote.read(runtime.path('current.json')) == raw,
             'Live snapshot changed during inspection')
     if own_lock is None:
         require(remote.info(lock_path) is None, 'Album lock appeared during inspection')
@@ -291,9 +297,10 @@ def observe(remote, own_lock=None):
     return raw, data, protected
 
 
-def plan(remote, scope, scope_sha, captures, commit, own_lock=None):
+def plan(remote, scope, scope_sha, captures, commit, own_lock=None, *, production_fence=None):
     from daily_albums import validate
-    before, data, protected = observe(remote, own_lock)
+    options = {} if production_fence is None else {'production_fence': production_fence}
+    before, data, protected = observe(remote, own_lock, **options)
     candidate, stats = make_candidate(data, scope, captures)
     # No fresh=True here: this route cannot change any collection/health clocks.
     # Normal runtime.publish() still requires fresh=True and complete health.
@@ -371,12 +378,14 @@ def assert_current_main(commit):
     require(result.get('object', {}).get('sha') == commit, 'Current main differs')
 
 
-def apply(remote, scope, scope_sha, captures, commit, approved, report, check_main=assert_current_main):
+def apply(remote, scope, scope_sha, captures, commit, approved, report, check_main=assert_current_main,
+          *, production_fence=None):
     """Apply only the exact reviewed read-only plan. No retry or foreign unlock."""
     import album_runtime as runtime
+    options = {} if production_fence is None else {'production_fence': production_fence}
     lock_path, current_path = runtime.path('.lock'), runtime.path('current.json')
     report['stage'] = 'apply_preflight'
-    evidence, before, after = plan(remote, scope, scope_sha, captures, commit)
+    evidence, before, after = plan(remote, scope, scope_sha, captures, commit, **options)
     require(approved.get('status') == 'audit_ready' and approved.get('mode') == 'audit'
             and approved.get('remoteWrites') is False and approved.get('evidence') == evidence
             and evidence['stats']['conflicts'] == 0 and before != after,
@@ -391,7 +400,7 @@ def apply(remote, scope, scope_sha, captures, commit, approved, report, check_ma
 
     def owned_activation_guard():
         require(remote.read(lock_path) == token, 'Repair lock ownership changed')
-        router, release, _ = runtime.active(remote)
+        router, release, _ = active_release(remote, production_fence)
         protected = evidence['protected']
         require(digest(router) == protected['router'] and release == protected['release']
                 and sha_or_none(remote.read(runtime.path('previous.json'))) == protected['previous'],
@@ -405,6 +414,9 @@ def apply(remote, scope, scope_sha, captures, commit, approved, report, check_ma
 
     try:
         report['stage'] = 'lock'
+        if production_fence is not None:
+            check_main(commit)
+            active_release(remote, production_fence)
         require(allowed() and remote.info(lock_path) is None, 'Repair no longer allowed or lock present')
         report['remoteWrites'] = True  # attempted; may be uncertain after disconnect
         remote.new(lock_path, token)
@@ -412,7 +424,7 @@ def apply(remote, scope, scope_sha, captures, commit, approved, report, check_ma
         require(remote.read(lock_path) == token, 'Repair lock not verified')
         report['lockAcquired'] = True
         report['stage'] = 'locked_preflight'
-        locked, old, new = plan(remote, scope, scope_sha, captures, commit, token)
+        locked, old, new = plan(remote, scope, scope_sha, captures, commit, token, **options)
         require(locked == evidence and old == before and new == after and allowed(),
                 'Live evidence changed after lock acquisition')
         report['stage'] = 'main_and_backup_preflight'
@@ -424,7 +436,7 @@ def apply(remote, scope, scope_sha, captures, commit, approved, report, check_ma
         report['publicationAttempted'] = True
         replace_private(remote, after, before, report, before_rename=publication_guard)
         report['stage'] = 'readback'
-        current, _, protected = observe(remote, token)
+        current, _, protected = observe(remote, token, **options)
         require(current == after and protected == evidence['protected'], 'Readback or protected files differ')
         private_bytes(remote, backup, before)
         report.update(verifiedReadback=True, protectedFilesUnchanged=True)
@@ -438,13 +450,13 @@ def apply(remote, scope, scope_sha, captures, commit, approved, report, check_ma
                     and (not report['backupAttempted'] or report['backupVerified'])):
                 if report['backupVerified']:
                     private_bytes(remote, runtime.DIR+'/'+report['backupName'], before)
-                current, _, protected = observe(remote, token)
+                current, _, protected = observe(remote, token, **options)
                 if current == before and protected == evidence['protected']:
                     safe_release = True
                 elif (report['publicationAttempted'] and current == after
                         and report['backupVerified'] and protected == evidence['protected']):
                     replace_private(remote, before, after, report, before_rename=owned_activation_guard)
-                    old, _, original = observe(remote, token)
+                    old, _, original = observe(remote, token, **options)
                     require(old == before and original == evidence['protected'], 'Rollback readback differs')
                     report['rollbackVerified'] = True
                     safe_release = True
