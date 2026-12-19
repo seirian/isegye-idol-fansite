@@ -29,14 +29,14 @@ def main():
     stream=io.StringIO()
     try:
         suite=unittest.TestSuite()
-        for pattern in ('test_album_history_local.py','test_album_history_local_fence.py'):
+        for pattern in ('test_album_history_local.py','test_album_history_local_fence.py','test_history_local_setup.py'):
             suite.addTests(unittest.defaultTestLoader.discover(str(local.ROOT/'tests'),pattern=pattern))
         result=unittest.TextTestRunner(stream=stream,verbosity=2).run(suite)
         record.update(testsRun=result.testsRun,failures=len(result.failures),errors=len(result.errors),
                       skipped=len(result.skipped),status='passed' if result.wasSuccessful() and not result.skipped else 'failed')
         local.local_identity(commit)
     except (Exception,KeyboardInterrupt) as exc:
-        record.update(status='failed',errorType=type(exc).__name__)
+        record.update(status='failed',**local.diagnostic_fields(exc))
     finally:
         local.write_new(folder/'tests.log',stream.getvalue().encode('utf-8'))
         local.write_new(folder/'result.json',local.encoded(record))
@@ -48,5 +48,5 @@ if __name__=='__main__':
     try:
         raise SystemExit(main())
     except (Exception,KeyboardInterrupt) as exc:
-        print(json.dumps({'status':'stopped','errorType':type(exc).__name__,'remoteWrites':False}))
+        print(json.dumps({'status':'stopped',**local.diagnostic_fields(exc),'remoteWrites':False,'hostingConnection':False}))
         raise SystemExit(2)

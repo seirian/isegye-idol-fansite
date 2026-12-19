@@ -13,6 +13,8 @@ import venv
 
 import album_history_local as local
 
+STAGE = 'argument_parsing'
+
 
 def run(args):
     completed = subprocess.run(args, check=False, timeout=300)
@@ -29,15 +31,21 @@ def wheel_inventory(folder):
 
 
 def main():
+    global STAGE
     p=argparse.ArgumentParser(description=__doc__)
     p.add_argument('--offline-cache',type=Path,help='Existing verified wheel-cache directory; no network')
     args=p.parse_args()
+    STAGE = 'python_version'
     local.require(sys.version_info >= (3,11), 'PYTHON_311_OR_LATER_REQUIRED')
+    STAGE = 'source_identity'
     local.local_identity(local.command('git','rev-parse','HEAD'))
+    STAGE = 'state_path'
     root=local.state_root()
+    STAGE = 'requirement_pins'
     requirements=local.ROOT/'tools/local-history/requirements.txt'
     expected=''.join(k+'=='+v+'\n' for k,v in local.PINNED.items()).encode()
     local.require(requirements.read_bytes() == expected, 'REQUIREMENT_PINS_DIFFER')
+    STAGE = 'environment_path'
     env=local.no_links(root/'.venv')
     identifier=uuid.uuid4().hex
     records=root/'setup-records';records.mkdir(exist_ok=True)
@@ -47,15 +55,18 @@ def main():
     try:
         # Only this dedicated venv is created/repaired; no global installation,
         # security-policy modification or shell execution-policy override.
+        STAGE = 'environment_creation'
         venv.create(env,with_pip=True,clear=False)
         python=env/'Scripts/python.exe'
         if args.offline_cache is not None:
+            STAGE = 'offline_cache_verification'
             cache=local.no_links(args.offline_cache)
             manifest=json.loads(local.read_bytes(cache/'wheel-manifest.json'))
             local.require(manifest.get('tag') == sys.implementation.cache_tag
                           and manifest.get('requirementsSha256') == local.digest(expected)
                           and manifest.get('files') == wheel_inventory(cache), 'OFFLINE_CACHE_DIFFERS')
         else:
+            STAGE = 'wheel_download'
             parent=root/'wheel-cache';parent.mkdir(exist_ok=True)
             cache=local.no_links(parent/identifier);cache.mkdir(exist_ok=False)
             run([str(python),'-X','utf8','-m','pip','download','--only-binary=:all:',
@@ -64,19 +75,25 @@ def main():
             manifest={'tag':sys.implementation.cache_tag,'requirementsSha256':local.digest(expected),
                       'files':wheel_inventory(cache)}
             local.write_new(cache/'wheel-manifest.json',local.encoded(manifest))
+        STAGE = 'package_installation'
         install_report=records/(identifier+'-pip.json')
         run([str(python),'-X','utf8','-m','pip','install','--no-index','--only-binary=:all:',
              '--find-links',str(cache),'--disable-pip-version-check',
              '--report',str(install_report),'-r',str(requirements)])
+        STAGE = 'dependency_check'
         run([str(python),'-X','utf8','-m','pip','check'])
+        STAGE = 'doctor'
         run([str(python),'-X','utf8','-B',str(local.ROOT/'scripts/album_history_local.py'),'doctor'])
+        STAGE = 'complete'
         record.update(status='ready',cache=str(cache),environment=str(env))
     except (Exception,KeyboardInterrupt) as exc:
-        record.update(status='failed',errorType=type(exc).__name__)
+        record.update(status='failed',stage=STAGE,**local.diagnostic_fields(exc))
     finally:
         path=records/(identifier+'.json')
+        record['stage'] = STAGE
         local.write_new(path,local.encoded(record))
-        print(json.dumps({'status':record['status'],'record':str(path),'hostingConnection':False},indent=2))
+        print(json.dumps({key:record[key] for key in ('status','stage','errorType','errorCode') if key in record}
+                         | {'record':str(path),'hostingConnection':False,'remoteWrites':False},indent=2))
     return 0 if record['status']=='ready' else 1
 
 
@@ -84,5 +101,6 @@ if __name__=='__main__':
     try:
         raise SystemExit(main())
     except (Exception,KeyboardInterrupt) as exc:
-        print(json.dumps({'status':'stopped','errorType':type(exc).__name__,'hostingConnection':False}))
+        print(json.dumps({'status':'stopped','stage':STAGE,**local.diagnostic_fields(exc),
+                          'hostingConnection':False,'remoteWrites':False}))
         raise SystemExit(2)

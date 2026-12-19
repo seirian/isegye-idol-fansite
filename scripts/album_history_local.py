@@ -29,6 +29,8 @@ REPO = 'seirian/isegye-idol-fansite'
 REPORT = 'local-history-report.json'
 SCHEMA = 4  # incompatible with the retired reservation-bound schema 3
 MAX_REPORT = 100_000
+MAX_SOURCE_BLOB = 128_000_000  # Git-verified source files, NOT reports or remote feeds
+SOURCE_CHUNK = 1_048_576
 MAX_AUDIT_AGE = timedelta(hours=24)
 PAUSES = ('PRODUCTION_PAUSED', 'ISEGYE_ALBUMS_PAUSED')
 PINNED = {'beautifulsoup4':'4.14.3', 'pillow':'11.3.0', 'paramiko':'5.0.0', 'PyYAML':'6.0.3',
@@ -109,6 +111,53 @@ def write_new(path, value):
         os.fsync(out.fileno())
 
 
+def diagnostic_fields(exc):
+    """Expose only known local stop codes, never arbitrary exception messages."""
+    safe = {
+        'PYTHON_311_OR_LATER_REQUIRED', 'WINDOWS_REQUIRED', 'USE_PYTHON_X_UTF8_B',
+        'ACTIONS_IDENTITY_REFUSED', 'EXACT_CHECKOUT_REQUIRED', 'CLEAN_CHECKOUT_REQUIRED',
+        'LOCAL_PAUSE_ACTIVE', 'LOCAL_COMMAND_FAILED', 'LOCAL_LINK_REFUSED',
+        'LOCAL_FILE_INVALID', 'LOCAL_FILE_CHANGED', 'UNSAFE_GIT_ENTRY',
+        'LOCAL_SOURCE_BYTES_DIFFER', 'SOURCE_INVENTORY_INCOMPLETE',
+        'SOURCE_METADATA_INVALID', 'SOURCE_SIZE_DIFFERS', 'SOURCE_FILE_CHANGED',
+        'WINDOWS_LOCAL_APPDATA_REQUIRED', 'STATE_MUST_BE_OUTSIDE_CHECKOUT',
+        'REQUIREMENT_PINS_DIFFER', 'WHEEL_INVENTORY_INVALID', 'OFFLINE_CACHE_DIFFERS',
+        'SETUP_COMMAND_FAILED',
+    }
+    code = exc.args[0] if type(exc) is Stop and len(exc.args) == 1 else None
+    return {'errorType': type(exc).__name__,
+            'errorCode': code if isinstance(code, str) and code in safe else 'UNEXPECTED_LOCAL_ERROR'}
+
+
+def verify_source_blob(path, expected_sha, expected_size):
+    """Compare exact Git blob size/hash with bounded memory, including large catalogs.
+
+    Reports and remote feed budgets remain unchanged. No checkout file is
+    normalized, rewritten or excluded to make verification pass.
+    """
+    require(isinstance(expected_sha, str) and re.fullmatch(SHA, expected_sha)
+            and type(expected_size) is int and 0 <= expected_size <= MAX_SOURCE_BLOB,
+            'SOURCE_METADATA_INVALID')
+    path = no_links(path)
+    before = path.stat()
+    require(stat.S_ISREG(before.st_mode) and before.st_size == expected_size,
+            'SOURCE_SIZE_DIFFERS')
+    identity = lambda value: (value.st_dev, value.st_ino, value.st_size, value.st_mtime_ns)
+    hashed = hashlib.sha1(b'blob '+str(expected_size).encode('ascii')+b'\0')
+    with path.open('rb') as source:
+        require(identity(os.fstat(source.fileno())) == identity(before), 'SOURCE_FILE_CHANGED')
+        left = expected_size
+        while left:
+            chunk = source.read(min(SOURCE_CHUNK, left))
+            require(bool(chunk), 'SOURCE_FILE_CHANGED')
+            hashed.update(chunk)
+            left -= len(chunk)
+        require(source.read(1) == b''
+                and identity(os.fstat(source.fileno())) == identity(before), 'SOURCE_FILE_CHANGED')
+    require(identity(no_links(path).stat()) == identity(before), 'SOURCE_FILE_CHANGED')
+    require(hashed.hexdigest() == expected_sha, 'LOCAL_SOURCE_BYTES_DIFFER')
+
+
 def state_root():
     require(os.name == 'nt' and bool(os.getenv('LOCALAPPDATA')), 'WINDOWS_LOCAL_APPDATA_REQUIRED')
     parent = no_links(Path(os.environ['LOCALAPPDATA'])/'IsegyeHistoryRepairLocal')
@@ -128,18 +177,18 @@ def local_identity(commit):
     require(not command('git','status','--porcelain','--untracked-files=all'), 'CLEAN_CHECKOUT_REQUIRED')
     require(all(os.getenv(k, '').lower() != 'true' for k in PAUSES), 'LOCAL_PAUSE_ACTIVE')
     # Raw bytes, not git status alone: also catches CRLF and skip-worktree flags.
-    tree = command_bytes('git','ls-tree','-rz',commit,'--','scripts','catalog','tools/local-history',
-                         'tests/test_album_history_local.py','tests/test_album_history_local_fence.py').split(b'\0')
+    tree = command_bytes('git','ls-tree','-rlz',commit,'--','scripts','catalog','tools/local-history',
+                         'tests/test_album_history_local.py','tests/test_album_history_local_fence.py',
+                         'tests/test_history_local_setup.py').split(b'\0')
     verified = set()
     for row in filter(None, tree):
         meta, name = row.decode('utf-8').split('\t', 1)
-        mode, kind, sha = meta.split()
+        mode, kind, sha, size = meta.split()
         if not (name.endswith('.py') or name.startswith(('catalog/', 'tools/local-history/'))):
             continue
         require(kind == 'blob' and mode in ('100644','100755'), 'UNSAFE_GIT_ENTRY')
-        raw = read_bytes(ROOT/name, 8_000_000, allow_empty=True)
-        actual = hashlib.sha1(b'blob '+str(len(raw)).encode()+b'\0'+raw).hexdigest()
-        require(actual == sha, 'LOCAL_SOURCE_BYTES_DIFFER')
+        require(re.fullmatch(r'[0-9]+', size), 'SOURCE_METADATA_INVALID')
+        verify_source_blob(ROOT/name, sha, int(size))
         verified.add(name)
     require({'scripts/album_history_local.py', 'scripts/album_history_repair.py',
              'scripts/album_runtime.py', 'scripts/production_lock.py',
