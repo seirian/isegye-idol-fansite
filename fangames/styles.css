@@ -309,4 +309,39 @@ dialog li p { margin:4px 0; }
   .upgrade-option:not(:has(.ready-evolution)) .gear-art { grid-row:1 / span 2; }
 }
 .delivery-banner,.run-notes p,#stage-label { word-break:keep-all; }
+.departure #member-description { min-height:0; margin:2px 0 10px; }
+.stage-arrival.guarded { background:linear-gradient(0deg,#34112ff5,transparent 70%); }
+.stage-arrival.guarded>div { border-color:#ff9b9e; }
+.stage-arrival.guarded span { color:#ffcbbe; letter-spacing:.05em; }
+.arsenal { display:flex; align-items:center; gap:10px; padding:6px 10px; background:var(--accent-tint); border-radius:8px; }
+.arsenal canvas { width:60px; height:60px; flex:none; }
+.arsenal strong { font:1.13rem var(--font-display); color:var(--accent-ink); }
+.arsenal p,.departure #mode-description { min-height:0; margin:2px 0; font-size:.86rem; }
+.service { margin:14px 0 5px; display:grid; grid-template-columns:1fr 1fr; background:var(--button-paper); border-radius:8px; padding:3px; }
+.service button { border:0; border-radius:6px; background:transparent; color:var(--muted); min-height:39px; font-weight:700; }
+.service button[aria-pressed=true] { background:var(--green); color:var(--paper); }
+.difficulty-picker { margin-top:10px; }
+.express-bar { display:flex; gap:12px; align-items:center; padding:7px 20px; background:#163b42; color:#fff8d6; font-size:.88rem; font-variant-numeric:tabular-nums; }
+.express-bar.lit { background:linear-gradient(105deg,#633754,#344263); color:#ffe79c; }
+#express-meter { border:0; border-radius:4px; width:clamp(85px,24vw,310px); height:8px; overflow:hidden; background:#476369; accent-color:#ffcf71; }
+#express-meter::-webkit-progress-bar { background:#476369; }
+#express-meter::-webkit-progress-value { background:linear-gradient(90deg,#83e8cf,#ffda81); }
+#wave-name { margin-left:auto; color:#bcf3e0; }
+.departure-meta .text-button { flex:none; }
+.reward-card .gear-art { max-width:158px; }
+@media(min-width:701px) {
+  .result-overlay:not([hidden]) { position:fixed; inset:0; z-index:6; padding:20px; }
+  .result-overlay .overlay-card { width:min(740px,100%); max-height:calc(100svh - 40px); overscroll-behavior:contain; }
+  .result-overlay #retry-button,.result-overlay #result-home { width:calc(50% - 5px); margin:4px 0 0; vertical-align:middle; min-height:48px; }
+  .result-overlay #result-home { margin-left:10px; }
+}
+@media(max-width:700px) {
+  .express-bar { font-size:.77rem; gap:6px; padding:6px 8px; }
+  .delivery-banner { top:auto; bottom:4%; font-size:.82rem; padding:5px 9px; }
+  .arsenal canvas { width:46px; height:46px; }
+  .arsenal p,.departure #mode-description,.departure #member-description { font-size:.83rem; }
+  .service { margin-top:9px; }
+  .boss-status>div { font-size:.78rem; }
+  #arena { max-height:min(58svh,calc(100svh - 300px)); min-height:200px; }
+}
 @media(prefers-reduced-motion:reduce) { *,*::before,*::after { animation:none!important; transition:none!important; scroll-behavior:auto!important; } }

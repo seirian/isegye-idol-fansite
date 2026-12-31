@@ -18,7 +18,7 @@ ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / 'scripts'))
 from build_courier_production import render
 
-OUT = ROOT / 'test-results/courier-campaign'
+OUT = ROOT / 'test-results/courier-campaign-v2'
 KEY = 'isegye:playground:courier:v2'
 PREFS = 'isegye:archive:prefs:v1'
 LEGACY_THEME = 'isegye:theme:v1'
@@ -281,7 +281,7 @@ def check_difficulty_records(page, key, shot):
     assert radios.count() == 3
     easy, normal, hard = [page.get_by_role('radio', name=label, exact=True) for label in ('쉬움','보통','어려움')]
     expect(easy).to_be_checked()
-    expect(page.locator('#best-label')).to_have_text('쉬움 · 최고 2,300점 · 최근 2곳 배송')
+    expect(page.locator('#best-label')).to_have_text('쉬움 · 첫 배달 전 · 이전 최고 2,300점 (2곳)')
     expect(page.locator('#sound-button')).to_have_attribute('aria-pressed','true')
     expect(page.locator('#member-name')).to_have_text('릴파')
     easy.focus()
@@ -328,7 +328,10 @@ def check_difficulty_records(page, key, shot):
     record = page.evaluate('k=>JSON.parse(localStorage.getItem(k))', key)
     assert record['best'] == 2300 and record['runs'] == 4
     assert record['recordsByDifficulty']['easy'] == {'best':2300,'lastDelivery':{'completed':2}}
-    assert record['recordsByDifficulty']['hard'] == {'best':score,'lastDelivery':{'completed':0}}
+    assert record['recordsByDifficulty']['hard'] == {'best':0,'lastDelivery':None}
+    journal = page.evaluate('k=>JSON.parse(localStorage.getItem(k))', key + ':journal:v1')
+    assert journal['record']['lilpa.hard.night']['best'] == score
+    assert 'lilpa' in journal['weapons']
     assert record['recordsByDifficulty']['normal'] == {'best':0,'lastDelivery':None}
     assert record['difficulty'] == 'hard' and record['selected'] == 'lilpa' and record['sound'] is True
     page.locator('#retry-button').click()
@@ -337,7 +340,7 @@ def check_difficulty_records(page, key, shot):
     page.locator('#pause-home').click()
     expect(page.locator('#best-label')).to_contain_text(f'어려움 · 최고 {score:,}점')
     easy.check()
-    expect(page.locator('#best-label')).to_contain_text('쉬움 · 최고 2,300점')
+    expect(page.locator('#best-label')).to_contain_text('이전 최고 2,300점')
     return {'legacyEasy':2300, 'hardScore':score, 'hardRetry':True, 'movingFrames':walk, 'standingPose':standing[0]}
 
 
@@ -383,6 +386,17 @@ def main(html_path=None):
                 page.locator('#theme-button').click()
                 assert '2,300' in page.locator('#best-label').inner_text()
                 shot(page, 'lobby')
+                page.locator('#journal-button').click()
+                journal = page.locator('#journal-dialog')
+                expect(journal).to_be_visible()
+                assert journal.locator('.journal-stamp').count() == 12
+                journal.locator('.journal-nav button').nth(1).click()
+                assert journal.locator('.journal-weapon details').count() == 14
+                shot(page, 'weapons')
+                journal.locator('.journal-nav button').last.click()
+                expect(journal.locator('.journal-records').first).to_be_visible()
+                page.keyboard.press('Escape')
+                expect(journal).to_be_hidden()
                 page.locator('[data-member=viichan]').click()
                 page.evaluate(PAINT_OBSERVER)
                 set_run_seed(page)
@@ -430,7 +444,8 @@ def main(html_path=None):
                         priority = ['fan','quill','spool','magnet','speed','ribbon','shield']
                         if snap['maxHearts'] < 5 or snap['hearts'] <= 2:
                             priority.insert(0, 'shield')
-                        choice = next(item for item in priority if item in draft)
+                        priority[1:1] = ['viichan','owl','meteor','rail','prism','bell','snow','ink','focus']
+                        choice = next((item for item in priority if item in draft), draft[0])
                         cleared = page.evaluate("""() => {const s=CourierApp.state; return {
                           score:s.score, hearts:s.hearts, gear:s.upgrades, position:[s.x,s.y], beacon:[s.beacon.x,s.beacon.y],
                           objects:[...s.stars,...s.enemies,...s.hazards,...s.projectiles].map(p=>p.id)};}""")
@@ -449,6 +464,9 @@ def main(html_path=None):
                         assert len({tuple(stage['beacon']) for stage in report['arrivals']}) == 10
                         assert report['bosses'] == ['warden','siren','regent'] and snap['stats']['letters'] >= 172
                         assert '콤보' in page.locator('.result-grade').inner_text()
+                        assert snap['stats']['surges'] > 0 and snap['stats']['elites'] > 0
+                        assert page.evaluate('CourierApp.state.contributions.viichan.damage>0')
+                        assert page.locator('.journal-result').count() == 1
                         report['result'] = snap
                         shot(page, 'delivery-report')
                         page.locator('#retry-button').click()
@@ -456,6 +474,20 @@ def main(html_path=None):
                         break
                 else:
                     raise AssertionError(f'Campaign did not finish: {snap}')
+                ctx.close()
+                ctx, page = open_game(390, 844, touch=True)
+                page.locator('#endless-mode').tap()
+                page.locator('#start-button').tap()
+                assert page.evaluate("CourierApp.state.endless")
+                page.locator('#pause-button').tap()
+                page.locator('#pause-home').tap()
+                expect(page.locator('#result-home')).to_be_visible()
+                page.locator('#result-home').tap()
+                data = page.evaluate('k=>JSON.parse(localStorage.getItem(k))', game_key + ':journal:v1')
+                assert list(data['record']) == ['ine.easy.endless']
+                page.locator('#journal-button').tap()
+                expect(page.locator('#journal-dialog')).to_be_visible()
+                shot(page, 'touch-journal')
                 ctx.close()
                 for width in (320,390,768):
                     ctx, page = open_game(width, 844, touch=True)

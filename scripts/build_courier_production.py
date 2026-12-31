@@ -17,7 +17,8 @@ BASE_COMMIT='34f26ed647453050c38d6c1df004ecacb0f0dbb7'
 MAX_HTML_BYTES=8*1024*1024
 STAGE_ART=('plaza', *(f'stage{i:02d}' for i in range(2,11)))
 ART_NAMES=('characters','standing','walk','items','bosses','gear',*STAGE_ART)
-SOURCES=('fangames/index.html','fangames/styles.css','fangames/engine.js','fangames/renderer.js','fangames/app.js')
+SOURCES=('fangames/index.html','fangames/styles.css','fangames/journal.css','fangames/weapons.js',
+         'fangames/engine.js','fangames/renderer.js','fangames/journal.js','fangames/app.js')
 CARD_ASSETS=('characters','plaza')
 
 
@@ -50,7 +51,9 @@ def render(*, preview=False):
             raise ValueError('Invalid Courier source: '+relative)
         data[relative]=file.read_text(encoding='utf-8').encode() if relative in SOURCES else file.read_bytes()
     html=data['fangames/index.html'].decode()
-    css=data['fangames/styles.css'].decode()
+    css=data['fangames/styles.css'].decode()+'\n'+data['fangames/journal.css'].decode()
+    # Node loads weapons as a module. The offline document packs it before the engine.
+    engine=once(data['fangames/engine.js'].decode(),"import './weapons.js';",'')
     app=data['fangames/app.js'].decode()
     if not preview:
         html=once(html,'이세돌 별빛 배송부 · 팬게임 검토본','이세돌 별빛 배송부 · 놀이터')
@@ -71,7 +74,8 @@ def render(*, preview=False):
     font_loader=re.sub(r'^export (?=function )','',data[font_source].decode(),flags=re.MULTILINE)
     js='\n'.join(('const COURIER_ART=Object.freeze('+json.dumps(art,separators=(',',':'))+');',
                   packed_game_fonts(ROOT,data),font_loader,
-                  data['fangames/engine.js'].decode(),data['fangames/renderer.js'].decode(),app,''))
+                  data['fangames/weapons.js'].decode(),engine,data['fangames/renderer.js'].decode(),
+                  data['fangames/journal.js'].decode(),app,''))
     if '\x00' in css+js or re.search(r'</(?:script|style)',css+js,re.I):
         raise ValueError('Unsafe inline source')
     sha=lambda text:base64.b64encode(hashlib.sha256(text.encode()).digest()).decode()
