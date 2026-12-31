@@ -1,6 +1,8 @@
 (() => {
   'use strict';
   const E = globalThis.CourierEngine;
+  const W = globalThis.CourierWeapons, journal = globalThis.CourierJournal;
+  let endless=false, shake=0, slowMotion=0, lastImpact=-1, lastKill=-1;
   const $ = id => document.getElementById(id);
   const key = 'isegye:review:courier:v2';
   const sitePrefsKey = 'isegye:archive:prefs:v1';
@@ -20,9 +22,11 @@
   let sceneTime = 0, bannerTimer = 0, hudFrame = 0, finished = false, currentMode = '';
   let difficulty = 'easy', records = readRecords(null), skillCast = null;
   const upgradesById = new Map(E.UPGRADES.map(item => [item.id, item]));
-  const gearFrames = ['speed','shield','magnet','quill','spool','fan','ribbon'];
   const gearEffects = {
     speed:'이동 속도 +14%', shield:'최대 하트 +1 · 하트 1 회복', magnet:'편지 수집 거리 +34',
+    meteor:'보조 Lv.1 · 낙하하는 광역 유성', bell:'보조 Lv.1 · 원형 음파 발사', rail:'보조 Lv.1 · 직선 관통 사격',
+    snow:'보조 Lv.1 · 적 둘을 동결', mine:'보조 Lv.1 · 발밑에 폭탄 설치', vortex:'보조 Lv.1 · 적을 끌어당기는 회오리',
+    prism:'보조 Lv.1 · 빛의 부채꼴 산탄', owl:'보조 Lv.1 · 먼 적을 노리는 동료',
     quill:'별탄 피해 +5', spool:'발사 간격 15% 단축', fan:'추가 별탄 +1발', ribbon:'특기 대기시간 18% 단축'
   };
   const routeAt = stage => E.ROUTES[Math.min(stage, E.ROUTES.length - 1)];
@@ -88,11 +92,11 @@
     return el;
   }
   function bestLabel() {
+    const current=journal.best(selected,difficulty,endless);
     const {best,lastDelivery} = records[difficulty];
     const level = E.DIFFICULTIES[difficulty].name;
-    const score = lastDelivery || best ? `최고 ${best.toLocaleString()}점` : '첫 배달 전';
-    const recent = lastDelivery ? ` · 최근 ${lastDelivery.completed}곳 배송` : '';
-    return `${level} · ${score}${recent}${storageOK ? '' : ' · 이 탭에서만 기록'}`;
+    const legacy=!endless && best ? ` · 이전 최고 ${best.toLocaleString()}점${lastDelivery?' ('+lastDelivery.completed+'곳)':''}` : '';
+    return `${level} · ${current?'최고 '+current.toLocaleString()+'점':'첫 배달 전'}${legacy}${storageOK?'':' · 이 탭에서만 기록'}`;
   }
   function announce(text) { $('announcement').textContent = text; }
   function validCount(number) { return Number.isSafeInteger(number) && number >= 0; }
@@ -113,20 +117,14 @@
       return data?.version === 2 ? data : null;
     } catch { return null; }
   }
-  function save(changes, result) {
+  function save(changes, completed=false) {
     const stored = storageOK ? readProgress() : null;
     if (stored) {
       records = readRecords(stored);
       if (validCount(stored.runs)) runs = stored.runs;
     }
-    let newBest = false;
-    if (result) {
-      const record = records[result.difficulty];
-      newBest = result.score > record.best;
-      if (newBest) record.best = result.score;
-      record.lastDelivery = {completed:result.deliveries};
-      runs++;
-    }
+    // Preserve the previous campaign's records. Version 2.0 scores live in the journal.
+    if (completed) runs++;
     if (storageOK) {
       try {
         const data = {version:2, selected:stored?.selected ?? selected, sound:stored?.sound ?? sound,
@@ -135,8 +133,8 @@
         localStorage.setItem(key, JSON.stringify(data));
       } catch { storageOK = false; }
     }
-    return newBest;
   }
+  journal.init(key);
   const restored = readProgress();
   if (restored) {
     records = readRecords(restored);
@@ -165,6 +163,14 @@
     gain.gain.exponentialRampToValueAtTime(.001, t + duration);
     osc.connect(gain); gain.connect(audio.destination); osc.start(t); osc.stop(t + duration + .02);
   }
+  function impactSound(ev) {
+    if (!sound || !audio || state.elapsed-lastImpact<.085) return;
+    lastImpact=state.elapsed;
+    const slots=[...portraits,...W.supports.map(w=>w.id)];
+    const pitch=ev.crit?880:205+Math.max(0,slots.indexOf(ev.weapon))*29;
+    note(pitch,.052,0,ev.weapon==='bolt'?'sine':'triangle',ev.crit ? .028 : .013);
+    note(pitch*.45,.065,.015,'sine',.019);
+  }
   function chime(type) {
     if (type === 'pickup') { note(660 + Math.min(state?.combo || 0, 8) * 65, .10); note(1320, .08, .04, 'sine', .014); }
     else if (type === 'delivery' || type === 'win') [523, 659, 784, 1047].forEach((f, i) => note(f, .24, i * .075));
@@ -185,13 +191,7 @@
     sprite(c, sheet, index, element.width / 2, element.height / 2, size);
   }
   function paintGear(canvas, id) {
-    const image = art.gear;
-    const frame = gearFrames.indexOf(id);
-    const width = image.naturalWidth / 4, height = image.naturalHeight / 2;
-    const scale = Math.min(canvas.width / width, canvas.height / height);
-    const dw = width * scale, dh = height * scale;
-    canvas.getContext('2d').drawImage(image, (frame % 4) * width, Math.floor(frame / 4) * height, width, height,
-      (canvas.width - dw) / 2, (canvas.height - dh) / 2, dw, dh);
+    CourierRenderer.weaponIcon(canvas.getContext('2d'),id);
   }
   function drawHero() {
     const c = $('hero-background'), g = c.getContext('2d'); c.width = 1536; c.height = 1024;
@@ -203,6 +203,9 @@
     const level = E.DIFFICULTIES[difficulty];
     $('start-button').textContent = `${E.MEMBERS[selected].name} · ${level.name} 출발`;
     $('difficulty-description').textContent = level.description;
+    $('night-mode').setAttribute('aria-pressed', String(!endless));
+    $('endless-mode').setAttribute('aria-pressed', String(endless));
+    $('mode-description').textContent = endless?'매 바퀴 더 강해지는 적을 뚫고 배송 기록에 도전해요.':'열 곳의 우체통을 밝히고 보스 셋을 물리쳐요.';
     $('best-label').textContent = bestLabel();
   }
   function select(id, persist = true) {
@@ -214,6 +217,10 @@
     });
     $('member-name').textContent = m.name; $('member-skill').textContent = m.skill;
     $('member-description').textContent = m.skillDescription;
+    const weapon=W.primaries[id];
+    $('signature-name').textContent=weapon.name;
+    $('signature-info').textContent=weapon.description;
+    paintGear($('signature-icon'),id);
     if (persist) save({selected});
     if (art.characters) drawHero();
     refreshDeparture();
@@ -258,7 +265,7 @@
     if (!state.upgrades.length) {
       parent.append(node('p', 'gear-empty', '첫 배송을 마치면 장비를 골라 가방에 넣을 수 있어요.'));
     }
-    const counts = new Map();
+    const counts = new Map([[state.member,1]]);
     for (const id of state.upgrades) counts.set(id, (counts.get(id) || 0) + 1);
     const list = node('ul', 'gear-list');
     for (const [id,count] of counts) {
@@ -271,6 +278,8 @@
     recipes.append(node('summary','','진화 조합 보기'));
     const combos = node('ul','recipe-list');
     for (const evo of E.EVOLUTIONS) {
+      if (Object.hasOwn(W.primaries,evo.id) && evo.id!==state.member) continue;
+      if (state.support && W.supports.some(w=>w.id===evo.id && w.id!==state.support)) continue;
       const row = node('li');
       const names = evo.requires.map(id => upgradesById.get(id).name);
       row.append(node('strong','',evo.name), node('span','',names.join(' + ')), node('p','',evo.description));
@@ -280,10 +289,10 @@
   }
   function updateRoute() {
     const route = routeAt(state.stage);
-    $('run-difficulty').textContent = `난이도 · ${E.DIFFICULTIES[state.difficulty].name}`;
+    $('run-difficulty').textContent = `${endless?'무한 배송 '+(state.lap+1)+'바퀴째':'야간 배송'} · ${E.DIFFICULTIES[state.difficulty].name}`;
     $('stage-label').textContent = `${String(Math.min(state.stage + 1, E.ROUTES.length)).padStart(2,'0')} / ${E.ROUTES.length} · ${route.name}`;
     $('route-brief').textContent = route.brief;
-    $('loadout-summary').textContent = `장비 ${state.upgrades.length}개 · 진화 ${state.evolutions.length}개`;
+    $('loadout-summary').textContent = `${W.primaries[state.member].name} Lv.${state.weaponLevel} · 진화 ${state.evolutions.length}개`;
     renderGear($('current-gear'));
   }
   function clearControls() {
@@ -302,7 +311,8 @@
   function start() {
     if (screen === 'loading' || document.hidden) return;
     cancelAnimationFrame(raf); clearControls(); initAudio();
-    state = E.create(selected, (Date.now() ^ Math.floor(Math.random() * 1000000)) >>> 0, difficulty);
+    state = E.create(selected, (Date.now() ^ Math.floor(Math.random() * 1000000)) >>> 0, difficulty, endless);
+    lastImpact=lastKill=-1;
     screen = 'game'; paused = false; finished = false; lastFrame = 0; currentMode = ''; hudFrame = 0;
     $('lobby').hidden = true; $('game').hidden = false; $('game-overlay').hidden = true; $('game-overlay').className = 'game-overlay';
     lockOverlayControls(false); $('pause-button').disabled = false;
@@ -318,9 +328,12 @@
   function showStageArrival() {
     const route = routeAt(state.stage);
     particles = []; floaters = []; rings = []; skillCast = null;
-    clearControls(); sceneTime = 0; countdown = state.stage ? 2.7 : 2.1; bannerTimer = 0;
+    clearControls(); sceneTime = 0; countdown = state.deliveries ? 1.65 : 2.1; bannerTimer = 0;
+    shake=slowMotion=0;
     $('delivery-banner').hidden = true;
-    $('arrival-index').textContent = `배송지 ${String(state.stage + 1).padStart(2,'0')} / ${E.ROUTES.length}`;
+    $('arrival-index').textContent = state.boss ? `봉쇄 구간 ✦ ${state.boss.name}` : `배송지 ${String(state.stage + 1).padStart(2,'0')} / ${E.ROUTES.length}`;
+    $('stage-arrival').classList.toggle('guarded',!!state.boss);
+    if (state.boss) { note(150,.34,0,'triangle'); note(100,.4,.12,'triangle'); }
     $('arrival-title').textContent = route.name;
     $('arrival-brief').textContent = route.brief;
     $('stage-arrival').hidden = false;
@@ -343,7 +356,7 @@
       if (ev.type === 'pickup') {
         const stamp = { express:'속달 보너스', ward:'보호막', signal:'특기 충전' }[ev.stamp];
         burst(ev.x, ev.y, '#ffe39d', 9);
-        floaters.push({ x:ev.x, y:ev.y - 28, text:stamp || `+${ev.points || 100}`, life:1, color:'#fff0b7' });
+        floaters.push({ x:ev.x, y:ev.y - 28, text:stamp || (ev.points ? `+${ev.points}` : '회수'), life:1, color:'#fff0b7' });
         chime('pickup');
       }
       if (ev.type === 'cargo-full') banner(state.boss ? '편지 준비 완료 · 보스를 물리치세요!' : '가방이 가득 찼어요! 우체통으로 출발', 3);
@@ -354,9 +367,44 @@
         banner(ev.name, 1.2); chime('skill');
       }
       if (ev.type === 'dash') chime('dash');
-      if (ev.type === 'boss-down') banner('우체통 봉쇄 해제! 편지를 가득 채워 배달하세요.', 2.5);
-      if (ev.type === 'impact') burst(ev.x, ev.y, '#f6c67b', 3);
-      if (ev.type === 'kill') burst(ev.x, ev.y, '#bdeadc', 5);
+      if (ev.type === 'boss-down') {
+        banner('봉쇄 해제 · 우체통으로!',1.6);
+        burst(ev.x,ev.y,'#fff1ab',50);
+        slowMotion=reducedMotion?0:.33; shake=1;
+        note(130,.32,0,'triangle',.06); note(590,.25,.1);
+      }
+      if (ev.type==='phase') banner(ev.name+' · 두 번째 패턴',1.15);
+      if (ev.type==='break') banner('닻 파괴 · 피해 65% 증가!',1.5);
+      if (ev.type==='bounty') {
+        floaters.push({x:ev.x,y:ev.y-30,text:ev.treasure?'황금 소포!':'정예 격파!',life:1.2,color:'#ffffa5'});
+        note(960,.17);
+      }
+      if (ev.type==='surge') {
+        shake=.7; note(315,.2,0,'triangle',.045); note(1100,.22,.065);
+        burst(ev.x,ev.y,'#ffdf8e',24);
+        announce('특급 배송 발동');
+      }
+      if (ev.type==='impact') {
+        impactSound(ev);
+        burst(ev.x, ev.y, ev.crit?'#fff7c3':'#f6c67b', ev.crit?7:3);
+        const recent=floaters.find(f=>f.target===ev.target && f.life>.34);
+        if (recent) {
+          recent.total+=ev.damage; recent.crit ||= ev.crit;
+          recent.text=Math.ceil(recent.total)+(recent.crit?'!':'');
+        } else if(floaters.length<(compactField.matches?7:15) || ev.crit) {
+          floaters.push({x:ev.x,y:ev.y-34,text:Math.ceil(ev.damage)+(ev.crit?'!':''),life:.63,
+            target:ev.target,total:ev.damage,crit:ev.crit,color:ev.crit?'#ffdc6c':'#f7fcff'});
+        }
+      }
+      if (ev.type==='kill') {
+        burst(ev.x, ev.y, '#bdeadc', 6);
+        if(ev.chain%5===0 && state.elapsed-lastKill>.28) {
+          lastKill=state.elapsed;
+          floaters.push({x:ev.x,y:ev.y-60,text:ev.chain+' 연쇄!',life:1,color:'#92ffdc',crit:true});
+          note(670,.12,0,'triangle',.04);
+          shake=Math.max(.38,shake);
+        }
+      }
       if (ev.type === 'split') { burst(ev.x,ev.y,'#ffc78e',8); burst(ev.x,ev.y,'#a8a2f0',7); }
       if (ev.type === 'pulse') {
         const color = {express:'#ffd179',refrain:'#f6b5e8',orbit:'#91f3e6'}[ev.kind] || '#c0f4df';
@@ -365,7 +413,11 @@
       if (ev.type === 'evolve') evolutions.push(ev.name);
       if (ev.type === 'win' || ev.type === 'lose') chime(ev.type);
     }
-    if (evolutions.length) banner(`장비 진화 · ${evolutions.join(' · ')}`, 3);
+    if (evolutions.length) {
+      banner(`진화 ✦ ${evolutions.join(' · ')}`, 2.25);
+      note(520,.24); note(1040,.28,.08);
+    }
+    if(floaters.length>24) floaters.splice(0,floaters.length-24);
   }
   function input() {
     const has = a => keys.has(a);
@@ -379,13 +431,14 @@
     if (!paused && !document.hidden) {
       sceneTime += dt;
       if (countdown > 0) {
-        countdown = Math.max(0, countdown - dt);
+        const moving=state.deliveries>0 && Math.hypot(input().x,input().y)>.15;
+        countdown = moving ? 0 : Math.max(0, countdown - dt);
         if (!countdown) {
           $('stage-arrival').hidden = true;
-          if (!state.stage) banner('이동하며 편지를 모아요 · 가까운 적은 자동 공격', 2);
+          if (!state.deliveries) announce('이동하며 편지를 모아요. 가까운 적은 자동으로 공격해요.');
         }
       }
-      else if (state.mode === 'playing') { E.update(state, dt, input()); stepTime = Math.max(0, stepTime - dt); events(); }
+      else if (state.mode === 'playing') { E.update(state, slowMotion>0 ? dt*.32 : dt, input()); stepTime = Math.max(0, stepTime - dt); events(); }
       updateEffects(dt);
       if (state.mode !== currentMode) { currentMode = state.mode; if (state.mode === 'upgrade') showUpgrade(); if (state.mode === 'won' || state.mode === 'lost') showResult(); }
       if (bannerTimer > 0) { bannerTimer -= dt; if (bannerTimer <= 0) $('delivery-banner').hidden = true; }
@@ -394,6 +447,8 @@
     raf = requestAnimationFrame(frame);
   }
   function updateEffects(dt) {
+    shake=Math.max(0,shake-dt*5);
+    slowMotion=Math.max(0,slowMotion-dt);
     for (const p of particles) { p.x += p.vx * dt; p.y += p.vy * dt; p.vy += 55 * dt; p.life -= dt; }
     particles = particles.filter(p => p.life > 0);
     for (const f of floaters) { f.y -= dt * 24; f.life -= dt; } floaters = floaters.filter(f => f.life > 0);
@@ -405,7 +460,7 @@
     CourierRenderer.draw(ctx, art, state, {
       compact: compactField.matches, reducedMotion, elapsed: sceneTime, countdown:0,
       moving: !paused && !countdown && state.mode === 'playing' && Math.hypot(vector.x, vector.y) > .1,
-      particles, floaters, rings, paused, skillCast
+      particles, floaters, rings, paused, skillCast, shake:reducedMotion?0:shake
     });
   }
   function updateHUD() {
@@ -414,7 +469,13 @@
     $('time-value').firstChild.nodeValue = String(seconds);
     document.querySelector('.hud-time').classList.toggle('urgent', seconds <= 10);
     const delivered = state.mode === 'upgrade' || state.mode === 'won';
-    const goal = delivered ? routeAt(state.deliveries - 1).goal : state.required;
+    const goal = state.required;
+    const lit=state.surgeTime>0;
+    $('express-meter').value=lit?10*state.surgeTime/state.surgeDuration:state.charge;
+    $('express-label').textContent=lit?'특급 발동!':'특급 배송';
+    $('express-label').parentElement.classList.toggle('lit',lit || state.charge===10);
+    $('express-hint').textContent=lit ? state.surgeTime.toFixed(1)+'초' : state.charge===10?'편지로 발동':state.charge+' / 10';
+    $('wave-name').textContent=state.waveTime>0?state.waveName:state.chainTime>0 && state.chain>=3?state.chain+' 연쇄':state.stats.kills+' 퇴치';
     const count = delivered ? goal : state.cargo;
     $('cargo-value').textContent = `${count} / ${goal}`;
     $('cargo-fill').style.width = `${Math.min(100, count / goal * 100)}%`;
@@ -429,7 +490,7 @@
     $('boss-status').hidden = !boss || state.mode !== 'playing';
     if (boss) {
       const hp = Math.max(0,Math.ceil(boss.hp));
-      $('boss-name').textContent = `우체통 봉쇄 · ${boss.name}`;
+      $('boss-name').textContent = `${boss.exposed>0?'약점 노출':boss.phase?'2단계':'우체통 봉쇄'} · ${boss.name}`;
       $('boss-health').textContent = `${hp} / ${boss.maxHp}`;
       $('boss-meter').max = boss.maxHp;
       $('boss-meter').value = hp;
@@ -472,7 +533,7 @@
     return button;
   }
   function showUpgrade() {
-    const card = overlayCard('장비 하나를 골라 주세요', `${state.deliveries}번째 배달 완료`);
+    const card = overlayCard('장비 하나를 골라 주세요', `${state.deliveries}번째 배달 완료 · 보너스 +${state.lastBonus.toLocaleString()}점`);
     card.classList.add('reward-card');
     const list = node('div','upgrade-list');
     for (const id of state.draft) {
@@ -482,10 +543,10 @@
       const illustration = node('canvas','gear-art');
       illustration.width = illustration.height = 288;
       illustration.setAttribute('aria-hidden','true'); paintGear(illustration,id);
-      button.append(illustration,node('strong','',item.name),node('span','gear-effect',gearEffects[id]));
-      const ready = E.EVOLUTIONS.filter(recipe => recipe.requires.includes(id) &&
-        !state.evolutions.some(earned => earned.id === recipe.id) &&
-        recipe.requires.every(part => part === id || state.upgrades.includes(part)));
+      const level=id===state.member?state.weaponLevel:id===state.support?state.supportLevel:0;
+      const effect=(level && W.upgradeText(id,level)) || gearEffects[id] || item.description;
+      button.append(illustration,node('strong','',item.name+(level?' Lv.'+(level+1):'')),node('span','gear-effect',effect));
+      const ready = E.EVOLUTIONS.filter(recipe=>recipe.requires.includes(id) && E.canEvolve(state,recipe,id));
       if (ready.length) button.append(node('small','ready-evolution',`즉시 진화 · ${ready.map(evo => evo.name).join(' · ')}`));
       button.addEventListener('click', () => {
         if (document.hidden || state?.mode !== 'upgrade' || !E.chooseUpgrade(state,id)) return;
@@ -494,19 +555,22 @@
       list.append(button);
     }
     card.append(list);
+    if (endless) addButton(card,'기록을 남기고 운행 종료','secondary-button','retire-button',retire);
     list.querySelector('button').focus({preventScroll:true});
     announce(`${state.deliveries}번째 배달 완료. 장비 세 개 중 하나를 고르세요.`);
   }
   function showResult() {
     if (finished) return;
     finished = true;
-    const win = state.mode === 'won', fresh = save({}, state);
+    const win = state.mode === 'won';
+    save({},true);
+    const fresh=journal.finish(state).newBest;
     const total = E.ROUTES.length;
     const level = E.DIFFICULTIES[state.difficulty].name;
     const title = win ? '별빛 우편, 전 구간 배송 완료!' : `${routeAt(state.stage).name}에서 운행 종료`;
     const card = overlayCard(title, `${E.MEMBERS[selected].name}의 배송 일지 · ${level}`);
     $('game-overlay').classList.add('result-overlay');
-    const message = win ? '마지막 환승역 우체통에 편지가 도착했어요. 열 곳의 불빛이 하나씩 켜집니다.' : state.lossReason === 'time'
+    const message = state.lossReason==='retire' ? '여기까지 배송 기록을 남겼어요.' : win ? '마지막 환승역 우체통에 편지가 도착했어요. 열 곳의 불빛이 하나씩 켜집니다.' : state.lossReason === 'time'
       ? '이 구간의 마감 시간이 지났어요. 편지를 채우면 우체통 표시를 따라 바로 이동해 보세요.'
       : '가방을 들 힘이 다했어요. 적이 몰리거나 보스 공격이 예고될 때 대시하면 빠져나올 수 있어요.';
     const intro = node('div','result-intro');
@@ -518,7 +582,7 @@
     note.append(node('strong','result-grade',`배송 등급 ${grade} · 최고 ${state.maxCombo}콤보`),node('p','result-message',message));
     intro.append(portrait,note); card.append(intro);
     const stats = node('div','result-stats');
-    for (const [label,value] of [['배달 점수',state.score.toLocaleString()],['배송 완료',`${state.deliveries} / ${total}`],['보스 격파',`${state.stats.bosses} / ${E.ROUTES.filter(r => r.boss).length}`],['적 퇴치',state.stats.kills]]) {
+    for (const [label,value] of [['배달 점수',state.score.toLocaleString()],['배송 완료',endless?state.deliveries+'곳':`${state.deliveries} / ${total}`],['보스 격파',endless?state.stats.bosses+'명':`${state.stats.bosses} / ${E.ROUTES.filter(r => r.boss).length}`],['적 퇴치',state.stats.kills]]) {
       const cell = node('div'); cell.append(node('strong','',value),node('span','',label)); stats.append(cell);
     }
     card.append(stats);
@@ -530,11 +594,12 @@
       stop.setAttribute('aria-label',`${route.name} · ${status}`); stop.title = status;
       journey.append(stop);
     });
-    card.append(journey);
+    if (!endless) card.append(journey);
+    card.append(journal.result(state));
     const build = node('details','result-build');
     build.append(node('summary','',`이번 가방 · 장비 ${state.upgrades.length}개, 진화 ${state.evolutions.length}개`));
     const items = node('div'); renderGear(items); build.append(items); card.append(build);
-    if (fresh) card.append(node('p','new-best', `${level} 최고 기록을 세웠어요. ${state.score.toLocaleString()}점`));
+    if (fresh) card.append(node('p','new-best', `${E.MEMBERS[selected].name} · ${level} 최고 기록을 세웠어요. ${state.score.toLocaleString()}점`));
     const retry = addButton(card,`${level} 난이도로 다시 출발`,'primary-button','retry-button',start);
     addButton(card,'다른 배송부 선택','secondary-button','result-home',showLobby);
     retry.focus({preventScroll:true}); announce(`${title}. ${state.score}점, ${state.deliveries}곳 배송 완료.`);
@@ -548,8 +613,16 @@
     const items = node('div','result-build'); renderGear(items); card.append(items);
     const button = addButton(card,'배달 계속하기','primary-button','resume-button',resume);
     addButton(card,'도움말과 설정','secondary-button','pause-settings',openSettings);
-    addButton(card,'이번 여정을 마치고 배송부 선택','secondary-button','pause-home',showLobby);
+    if (endless) addButton(card,'기록을 남기고 운행 종료','secondary-button','pause-home',retire);
+    else addButton(card,'이번 여정을 마치고 배송부 선택','secondary-button','pause-home',showLobby);
     button.focus({preventScroll:true}); announce('배달이 일시정지되었습니다.');
+  }
+  function retire() {
+    if(!E.retire(state)) return;
+    paused=false; countdown=0;
+    currentMode=state.mode;
+    showResult();
+    updateHUD();
   }
   function resume() {
     if (!paused || document.hidden || $('how-dialog').open) return;
@@ -565,6 +638,8 @@
     if (name === 'dash') E.dash(state); else E.skill(state);
     events(); updateHUD();
   }
+  $('night-mode').addEventListener('click',()=>{ endless=false; refreshDeparture(); });
+  $('endless-mode').addEventListener('click',()=>{ endless=true; refreshDeparture(); });
   $('start-button').addEventListener('click', start);
   $('home-button').addEventListener('click', () => { if (state && state.mode === 'playing') pause(); else showLobby(); });
   $('pause-button').addEventListener('click', () => paused ? resume() : pause());
