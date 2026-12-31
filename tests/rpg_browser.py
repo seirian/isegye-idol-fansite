@@ -271,15 +271,10 @@ def start(page, verify_fonts=False):
     check(state(page)["mode"] == "explore", "start and prologue lead to exploration")
 
 
-def scene_for(snapshot):
-    return (CONTENT["chapters"][snapshot["chapter"]]["rooms"][snapshot["room"]]
-            if snapshot["chapter"] < 6 else CONTENT["finale"]["room"])
-
-
 def approach(page, object_id):
     snapshot = state(page)
     assert snapshot["mode"] == "explore", (object_id, snapshot["mode"])
-    scene = scene_for(snapshot)
+    scene = page.evaluate("() => window.__IPARI_RPG__.scene()")
     target = next(obj for obj in scene["objects"] if obj["id"] == object_id)
     origin = (snapshot["position"]["x"], snapshot["position"]["y"])
     queue = deque([(origin, [])])
@@ -355,51 +350,40 @@ def support(page, member):
 
 def battle(page, label, capture=False):
     progress('battle:' + label + ':start')
-    used = set()
-    phases = set()
-    for _ in range(200):
+    # Ask a separate process to choose one command from the read-only public snapshot.
+    # Only actual UI clicks / key presses are sent to the browser.
+    used, phases = set(), set()
+    for i in range(160):
         snapshot = state(page)
         if snapshot["mode"] != "battle":
-            check(snapshot["mode"] in ("explore", "ending"), label + " won without a progression bypass")
+            check(snapshot["mode"] in ("explore", "ending"), label + " won through battlefield objectives")
             report.setdefault("battleResults", []).append({"label": label, "phases": sorted(phases), "supports": sorted(used)})
             return
         phases.add(snapshot["battle"]["phase"])
         if snapshot['battle']['turn'] % 10 == 0:
             progress('battle:' + label + ':turn-' + str(snapshot['battle']['turn']))
-        if capture:
+        if capture and not i:
             screenshot(page, label)
-            capture = False
-        intent = page.locator(".tac-intent").inner_text()
-        player = snapshot["player"]
-        known = snapshot["met"]
-        member = None
-        move = "attack"
-        if "ine" in known and player["focus"] >= 2 and player["hp"] < player["maxHp"] * .6:
-            member = "ine"
-        elif "강한 공격" in intent or "큰 공격" in intent or "결빙 예고" in intent:
-            if "lilpa" in known and player["focus"] >= 2:
-                member = "lilpa"
-            else:
-                move = "defend"
-        elif player["focus"] >= 2:
-            if ("환영" in intent or "진짜 페이지" in intent) and "jururu" in known:
-                member = "jururu"
-            elif ("뒤집힌" in intent or "규칙 뒤집기" in intent) and "gosegu" in known:
-                member = "gosegu"
-            elif "단단한 방어" in intent or "방어를 뚫" in intent:
-                member = "jingburger"
-            elif snapshot["battle"]["counter"]:
-                move = "attack"
-            elif "viichan" in known and snapshot["battle"]["previousMove"] != "viichan":
-                member = "viichan"
-            else:
-                member = "jingburger"
-        if member:
-            used.add(member)
-            support(page, member)
+        command = json.loads(subprocess.check_output([
+            "node", "--input-type=module", "-e",
+            "import fs from 'node:fs'; import {combatPlan} from './tests/rpg-combat-plan.js';"
+            "console.log(JSON.stringify(combatPlan(JSON.parse(fs.readFileSync(0,'utf8')))));"
+        ], input=json.dumps(snapshot), text=True, cwd=ROOT))
+        if command["type"] == "support":
+            used.add(command["id"])
+            support(page, command["id"])
+        elif command["type"] == "battle":
+            page.locator('[data-action="battle"][data-move="' + command["move"] + '"]').click()
+        elif command["command"] == "move":
+            dest = page.locator(f'.tac-destination[data-x="{command["x"]}"][data-y="{command["y"]}"]')
+            dest.focus()
+            page.keyboard.press("Enter")
         else:
-            page.locator('[data-action="battle"][data-move="' + move + '"]').click()
-    raise AssertionError(label + " did not complete within 200 turns")
+            group = {"target": ".tac-target", "select": ".tac-roll-unit"}.get(command["command"],".tac-devices button")
+            page.locator(f'{group}[data-command="{command["command"]}"][data-id="{command["id"]}"]').click()
+        after = state(page)
+        assert after["mode"] != "battle" or after["battle"] != snapshot["battle"], (label, command, after["log"][:2])
+    raise AssertionError(label + " battle did not finish")
 
 
 def restored(page, origin):
@@ -408,7 +392,7 @@ def restored(page, origin):
     page.wait_for_function("() => !!window.__IPARI_RPG__")
     page.locator('[data-action="continue"]').click()
     after = state(page)
-    for key in ("chapter", "room", "position", "met", "defeated", "records", "solved", "mode"):
+    for key in ("chapter", "room", "position", "met", "defeated", "records", "solved", "mode", "routes", "party", "quest", "talent"):
         check(before[key] == after[key], "reload preserves " + key)
 
 
@@ -484,8 +468,31 @@ def playthrough(browser, origin):
                 after_replay = state(page)
                 check(all(before_replay[k] == after_replay[k] for k in ("mode", "player", "room", "chapter", "position", "met", "records")),
                       "both replay entry points preserve gameplay and earned powers")
+            check(state(page)["routes"][index] == reply, "first meeting decision persists outside replay")
+            if index == 2:
+                page.locator('[data-action="lineup"]').click()
+                page.locator('[data-modal-action="roster"][data-id="ine"]').click()
+                page.locator('[data-modal-action="roster"][data-id="jururu"]').click()
+                page.locator('[data-modal-action="talent"][data-id="relay"]').click()
+                screenshot(page, "lineup")
+                page.set_viewport_size({"width": 320, "height": 720})
+                fits(page, "party editor fits 320px")
+                screenshot(page, "lineup-320")
+                page.set_viewport_size({"width": 1440, "height": 1000})
+                page.locator('[data-modal-action="apply"]').click()
+                check(state(page)["party"] == ["jingburger", "jururu"] and state(page)["talent"] == "relay",
+                      "the selected team and talent reach the battlefield")
             read_object(page, "record-0")
-            read_object(page, "memory")
+            interact(page, "memory")
+            if index == 2:
+                choose(page, "back")
+            dialogue(page)
+            if index == 4:
+                check(state(page)["quest"] == {"note":True,"reply":1,"guest":True}, "the guest receives the selected reply")
+                page.locator('[data-action="ticket"]').click()
+                check(page.locator('dialog .stamp.inked').count()==5, "ticket shows the five chosen paths")
+                screenshot(page, "ticket")
+                page.keyboard.press("Escape")
             interact(page, "rest")
             if index == 0:
                 restored(page, origin)
@@ -498,13 +505,12 @@ def playthrough(browser, origin):
             read_object(page, "memory")
             begin_battle(page, "guardian")
             if index == 0:
-                leader_before = state(page)["battle"]["field"]["leader"]
                 page.locator('.tac-roll-unit[data-id="jingburger"]').click()
-                destination = page.locator('.tac-destination[data-x="2"][data-y="2"]')
+                destination = page.locator('.tac-destination[data-x="3"][data-y="2"]')
                 destination.focus()
                 page.keyboard.press("Enter")
                 field = state(page)["battle"]["field"]
-                check(field["active"] == "jingburger" and field["allies"][1]["x"] == field["allies"][1]["y"] == 2,
+                check(field["active"] == "jingburger" and (field["allies"][1]["x"],field["allies"][1]["y"]) == (3,2),
                       "keyboard places the selected companion on a reachable cell")
                 check(page.locator(".tac-destination").count() == 0, "a unit cannot move twice before acting")
                 support(page, "jingburger")
@@ -515,13 +521,13 @@ def playthrough(browser, origin):
                 check(state(page)["battle"]["field"] == snapshot["battle"]["field"], "mid-turn reload preserves deployment and spent actions")
                 page.locator('[data-action="battle"][data-move="defend"]').click()
                 snapshot = state(page)
-                check(snapshot["battle"]["turn"] == 1 and snapshot["battle"]["field"]["leader"] != leader_before
-                      and snapshot["player"]["hp"] < snapshot["player"]["maxHp"], "the enemy advances and hits when Ipari ends the round")
+                check(snapshot["battle"]["turn"] == 1 and not snapshot["battle"]["field"]["acted"]
+                      and snapshot["player"]["hp"] < snapshot["player"]["maxHp"], "the enemy resolves the forecast once all allies act")
                 # Deliberately poor public choices produce a real defeat and retry.
                 for _ in range(80):
                     if state(page)["mode"] != "battle":
                         break
-                    page.locator('[data-action="battle"][data-move="cheer"]').click()
+                    page.locator('[data-action="battle"][data-move="end"]').click()
                 check(state(page)["mode"] == "defeat", "poor public battle choices produce defeat")
                 preserved = state(page)["records"]
                 screenshot(page, "defeat-1440")
@@ -534,7 +540,7 @@ def playthrough(browser, origin):
                 check(state(page)["battle"]["lastMove"] == "defend", "Enter activates the focused defense action")
                 check(defense.evaluate("node=>document.activeElement===node"), "defense retains focus after the battle rerenders")
                 page.keyboard.press("Enter")
-                check(state(page)["battle"]["lastMove"] == "defend" and state(page)["battle"]["turn"] == turn_before + 2,
+                check(state(page)["battle"]["lastMove"] == "defend" and state(page)["battle"]["turn"] == turn_before + 1,
                       "repeated Enter keeps defending instead of switching to attack")
                 for width, height in ((320, 720), (390, 844), (768, 1024), (1440, 1000)):
                     page.set_viewport_size({"width": width, "height": height})
@@ -552,6 +558,7 @@ def playthrough(browser, origin):
                 leader_hp = state(page)["battle"]["hp"]
                 page.locator('.tac-unit[data-id="echo"]').click()
                 check(state(page)["battle"]["field"]["target"] == "echo", "the boss's echo can be targeted on the field")
+                page.locator('.tac-roll-unit[data-id="jingburger"]').click()
                 support(page, "jingburger")
                 check(state(page)["battle"]["hp"] == leader_hp and state(page)["battle"]["field"]["echo"]["hp"] == 0,
                       "a targeted skill disperses the echo without damaging the boss")
@@ -561,16 +568,26 @@ def playthrough(browser, origin):
             page.locator('[data-action="next-chapter"]').click()
             if state(page)["mode"] == "upgrade":
                 check(page.locator('[data-action="upgrade"]').count() == 3, "three distinct growth options are available")
+                if index == 0:
+                    page.locator('[data-action="talent"][data-id="guard"]').click()
+                    screenshot(page, "growth")
+                elif index == 2:
+                    page.locator('[data-action="talent"][data-id="guard"]').click()
                 page.locator('[data-action="upgrade"][data-id="spark"]').click()
+                check(state(page)["talent"] == "guard", "growth applies a newly chosen or previously selected talent")
         read_object(page, "ensemble")
         interact(page, "rest")
         begin_battle(page, "final-boss")
         battle(page, "final-trial", capture=True)
         ended = state(page)
+        page.locator(".ending").evaluate("el => Promise.all(el.getAnimations({subtree:true}).filter(a=>a.effect.getTiming().iterations!==Infinity).map(a=>a.finished.catch(()=>{})))")
         check(ended["mode"] == "ending", "public UI actions complete all six chapters and the ending")
         check(len(ended["records"]) == 12, "all twelve real activity records collected")
         check(len(ended["solved"]) == 6 and ended["stats"]["battles"] == 13, "six puzzles and thirteen encounters completed")
-        check(len(ended["finalContributions"]) == 6, "all six companions appear in the ending")
+        check(page.locator('.ending-cast .member-sprite').count() == 6 and 0 < len(ended["finalContributions"]) < 6,
+              "all six companions appear, real combat contributions remain distinct")
+        check(page.locator('.ending .stamp.inked').count()==6 and "옆자리" in page.locator('.ending .pass-bottom').inner_text(),
+              "ticket remembers the guest and six decisions")
         check(report["battleResults"][-1]["phases"] == [0, 1, 2], "final trial traverses all three phases")
         report["completedGame"] = {key: ended[key] for key in ("mode", "chapter", "met", "records", "solved", "defeated", "stats")}
         for width, height in ((1440, 1000), (390, 844), (320, 720), (768, 1024)):
@@ -691,10 +708,27 @@ def layouts_and_storage(browser, origin):
         check(state(page)["met"] == earned["met"] and state(page)["records"] == earned["records"],
               "corrupt settings do not discard a valid adventure save")
         screenshot(page, "settings-recovered-390")
+        page.locator('.points summary').tap()
+        page.locator('[data-action="destination"][data-id="forward"]').tap()
+        page.wait_for_function("() => window.__IPARI_RPG__.snapshot().room === 1")
+        solve(page, CONTENT["chapters"][0])
+        read_object(page, "console")
+        check(len(state(page)["bypassed"]) == 1 and state(page)["stats"]["battles"] == 0,
+              "the microphone opens an alternate way to calm the fairy")
+        restored(page, origin)
+        interact(page, "forward")
+        begin_battle(page, "boss")
+        page.locator('[data-action="guide"]').tap()
+        check("조명" in page.locator('.briefing').inner_text(), "the field guide gives current objective and device status")
+        fits(page, "guide fits 390px")
+        page.keyboard.press("Escape")
+        screenshot(page, "mobile-first-boss")
+        battle(page, "mobile-first-boss")
+        check(state(page)["stats"]["battles"] == 1, "the mobile route reaches the boss without requiring a guardian fight")
     finally:
         close_context(context, 'settings-recovery')
     fixtures = [
-        ("corrupt", "localStorage.setItem('isegye:rpg:v1','{broken-save');"),
+        ("corrupt", "localStorage.setItem('isegye:rpg:v2','{broken-save');"),
         ("denied", "Storage.prototype.getItem=function(){throw new DOMException('denied','SecurityError')};Storage.prototype.setItem=function(){throw new DOMException('denied','QuotaExceededError')};"),
     ]
     for label, fixture in fixtures:

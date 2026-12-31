@@ -339,6 +339,69 @@ function fieldMiniature(kind, chapter, variant) {
       poly('#f3d9aa',-8,-24,7,-28,6,-35,-9,-31);
       oval('#ddebd5',1,-29,3,4);oval('#d8b1ad',-1,-24,4,2);
     }
+  } else if (kind === 'console') {
+    box(0,-1,22,8,12,iron,'#503f42','#2e3e4c');
+    box(0,-12,23,9,3,'#455e6a','#9b7154','#87725b');
+    for(let i=0;i<5;i++) {
+      const x=i*4-7,y=-19-i*1.5;
+      line('#1c3342',x-5,y-2,x+3,y+2); rect(honey,x-5+i%3*2,y-2,3,2);
+      rect(i%2?'#f99f55':'#a0f7c7',x-11,y-6,2,2);
+    }
+    poly(iron,-20,-25,0,-33,0,-47,-20,-39);
+    poly('#264452',-18,-27,-2,-33,-2,-44,-18,-38);
+    line('#8ee1c9',-17,-32,-13,-34,-11,-38,-8,-33,-6,-38,-3,-39);
+    for(const x of [6,14]) { rect('#2c3844',x,-39,8,17); oval('#b6bbad',x+4,-28,3,3); oval(iron,x+4,-28,2,2); }
+  } else if (kind === 'mail') {
+    base(); timber(-2,-2,24);
+    box(0,-22,13,6,12,'#f4ad72','#b84543','#933e41');
+    poly('#ffe5b4',-12,-35,-2,-31,-2,-29,-12,-33);
+    line('#453541',-10,-33,-3,-31);
+    line('#e2b26c',7,-25,7,-45);rect('#f9da85',6,-45,9,6);
+    poly('#fff2cd',-12,-17,1,-20,2,-11,-11,-8);
+    line('#bd8550',-12,-17,-5,-13,1,-20);
+    rect('#da4c4c',-6,-14,3,3);
+  } else if (kind === 'guest' || kind === 'seat') {
+    const color = ['#b35250','#675986','#804456','#53496a','#516e64','#426383'][variant%6];
+    for(const x of [-11,8]) rect(iron,x,-10,3,11);
+    poly('#553b40',-3,-10,13,-17,13,-30,-3,-24);
+    poly(color,-5,-13,12,-19,12,-32,-5,-26);
+    line('#e6be7f',-5,-26,12,-32);
+    box(0,-8,15,5,3,color,'#673346','#3d3247');
+    if (kind==='guest') {
+      const scarf=['#ffd877','#d1b1f5','#ffc3cf','#94aeff','#b7e98f','#7ed9f5'][variant%6];
+      oval('#3b3f48',-2,-20,7,9);oval(scarf,-2,-25,8,3);
+      oval('#382d38',-2,-32,8,9);oval('#efb48c',-4,-31,6,6);
+      oval('#523740',-4,-36,7,4);rect('#3a3242',-8,-32,1,2);rect('#3a3242',-3,-31,1,2);
+      line('#3e3e4e',-4,-21,-11,-24,-12,-27);
+      line('#534256',-12,-26,-15,-34);
+      rect(scarf,-17,-42,4,9);rect('#fffbd5',-16,-40,1,7);
+    }
+  } else if (kind === 'windmill') {
+    base(); timber(-2,-4,37);
+    g.save();g.translate(0,-39);g.rotate(Math.PI * variant / 5);
+    for(let i=0;i<4;i++) {
+      poly('#a7d4d9',0,0,5,-9,3,-22,-4,-23); poly('#fff0c6',0,0,-4,-23,-8,-8);
+      line('#414f65',0,0,-4,-23);
+      g.rotate(Math.PI/2);
+    }
+    oval('#b57b43',0,0,4,4); oval('#ffe2a0',0,0,2,2); g.restore();
+  } else if (kind === 'cat') {
+    const coat=variant%2?'#403e57':'#db8954';
+    oval('#32505c88',0,-2,14,5);
+    g.save();g.lineWidth=4;g.strokeStyle=coat;g.beginPath();g.moveTo(5,-4);
+    g.bezierCurveTo(25,-5,9,-16,18,-20);g.stroke();g.restore();
+    oval(coat,0,-10,9,10);oval('#fff2ce',-3,-8,5,6);
+    for(const x of [-11,0]) poly(coat,x,-21,x-1,-31,x+9,-24);
+    oval(coat,-3,-19,11,9);
+    for(const x of [-9,-1]) { oval('#fff1a0',x,-20,2,2);rect('#353848',x,-22,1,3); }
+    oval('#ffedd6',-5,-16,4,2);rect('#bc6862',-6,-17,2,1);
+    line('#b95550',-8,-11,5,-13);oval(honey,-4,-10,2,2);
+  } else if (kind === 'ice') {
+    for (const [x,h] of [[-9,14],[2,33],[10,20]]) {
+      poly('#4d91ac',x-7,-5,x-5,-h,x,-h-5,x+5,-h,x+6,-8,x,-1);
+      poly('#bce2ea',x-7,-5,x-5,-h,x,-h-5,x,-1);
+      line('#fff5dd',x-4,-7,x-4,-h,x,-h-5);
+    }
   } else if(kind==='jukebox') {
     box(0,-1,15,7,23,wood,'#a66b56','#86604f');
     oval('#d8bd86',0,-31,13,12);oval('#638b8b',0,-30,9,9);
@@ -416,7 +479,8 @@ function fieldSurface(g, ch, x, y, tile, room) {
   const wall = tile === '#';
   const lush = ch === 4 && (y < 3 || y > 5);
   const garden = ch === 1;
-  const surface = wall ? (garden && x < 7 ? '#98b4ab' : t.verge)
+  const set=fieldSets[ch][room];
+  const surface = wall ? (garden && x < 7 ? '#98b4ab' : room===0 && ch!==6 ? t.verge : set)
     : garden ? (x < 7 ? '#c6cdc0' : '#bcae88') : t.path;
   diamond(surface,0,0,1.015,1.015);
   if (wall || lush) {
@@ -460,8 +524,190 @@ function fieldSurface(g, ch, x, y, tile, room) {
     }
   }
 }
+const fieldColors = ['#ffcb6d','#83f6ec','#ffafbd','#a2c7ff','#bbffad','#96dffb','#ffe59f'];
+const fieldSets = [
+  ['#395954','#394457','#483946'],
+  ['#6a9593','#438481','#468597'],
+  ['#81645d','#716074','#624660'],
+  ['#465068','#36495e','#3d4768'],
+  ['#42635a','#2e5754','#293f50'],
+  ['#464c62','#334559','#3d3a5e'],
+  ['#34314f']
+];
+
+function fieldGlow(g, x, y, color, radius) {
+  const glow = g.createRadialGradient(x,y,0,x,y,radius);
+  glow.addColorStop(0,color+'99'); glow.addColorStop(.44,color+'37'); glow.addColorStop(1,color+'00');
+  g.fillStyle=glow; g.fillRect(x-radius,y-radius,radius*2,radius*2);
+}
+
+// All footprints and guide wires are projected onto the same floor as collision.
+// The visible routes therefore stay in step with keyboard and pointer movement.
+function fieldConnections(g,scene,state) {
+  const ch=state.chapter, room=state.room, j=scene.journey;
+  if(!j)return;
+  const color=fieldColors[ch];
+  for (const tile of j.trail) {
+    const {x,y}=fieldCenter(tile.x,tile.y);
+    fieldPoly(g,ch===1?'#ace8eea8':color+'48',[x-29.5,y+1.5,x-2.5,y-14.5,x+29.5,y-1.5,x+2.5,y+14.5]);
+    if (ch===0 && j.route===0) {
+      fieldLine(g,'#3b363b',[x-16,y-6.5,x+16,y+6.5],4);
+      fieldLine(g,color,[x-16,y-6.5,x+16,y+6.5],1.4);
+      fieldOval(g,'#fef6c2',x,y,3,2);
+    } else if(ch===5 && j.route===1) {
+      fieldOval(g,'#d5fbff',x,y,3.6,2.2);
+      for(let i=0;i<3;i++)fieldOval(g,'#d5fbff',x+1+i*2.5,y-4+i*1.5,1,1);
+    } else {
+      fieldLine(g,'#fff7ce',[x-7,y-5,x+4,y-1,x-2,y+4],2.1);
+      fieldLine(g,color,[x,y-5,x+10,y-1,x+4,y+4],1.6);
+    }
+  }
+  if(room!==1)return;
+  const p=state.puzzle[scene.chapter.id];
+  const panels=scene.objects.filter(o=>o.type==='puzzle');
+  const active=panels.map(o=>fieldControlLit(o,state,scene));
+  const centers=panels.map(o=>fieldCenter(o.x,o.y));
+  for (let i=0;i<centers.length;i++) {
+    const a=centers[i], b=centers[i+1]||fieldCenter(13,4);
+    const lit=active[i];
+    g.save();
+    const drawWire=(stroke,width)=>{
+      g.strokeStyle=stroke;g.lineWidth=width;
+      g.beginPath();g.moveTo(a.x,a.y);
+      g.bezierCurveTo(a.x+29,a.y+12,b.x-28,b.y-12,b.x,b.y);
+      g.stroke();
+    };
+    drawWire(ch===1?'#486e7b':'#27283388',ch===1?9:4);
+    if(ch===2 || ch===3 || ch===5)g.setLineDash([6,4]);
+    drawWire(lit?color:ch===1?'#73abc4':'#c6bdad99',ch===1?6:1.6);
+    if(lit) { drawWire('#fff6c5',.8); fieldGlow(g,a.x,a.y-12,color,42); }
+    g.restore();
+  }
+  if(ch===2 && p.layer==='story') {
+    for(const tile of scene.objects.filter(o=>o.type==='puzzle')) {
+      const pt=fieldCenter(tile.x,tile.y);
+      fieldGlow(g,pt.x,pt.y,'#ff94bd',70);
+    }
+  }
+}
+function fieldDressing(state, scene, x, y, n, border, front) {
+  const ch=state.chapter, room=state.room, j=scene.journey;
+  const p=state.puzzle[scene.chapter.id];
+  const band=x*11+y*7;
+  // Seats share the floor with the performers. Even the last row keeps its
+  // original colour when the audience carries the light into the encore.
+  if (ch===6 || (room===2 && (ch===0 || ch===4))) {
+    if ((!front && border && (x===0 || x>1) && band%3!==0) ||
+        (!border && (y>5 || y<3) && (x+y)%2===0)) {
+      return ch===6 || j?.cleared ? 'guest' : 'seat';
+    }
+    if(border && !front) return band%2?'speaker':'spotlight';
+    if(front) return band%3===0?'spotlight':'fence';
+    return n<.52 ? 'speaker' : 'case';
+  }
+  if(ch===0 && room===1) {
+    if(border && !front)return band%4===0?'spotlight':band%4===1?'relay':'speaker';
+    if(front)return n<.5?'fence':'case';
+    return ['speaker','case','reel','spotlight'][band%4];
+  }
+  if(ch===1 && !front) {
+    if((j?.cleared || (j?.solved && room===1)) && n>.43) return 'blossom';
+    if(x<7 && band%4===0) return 'ice';
+  }
+  if(ch===2 && !front) {
+    if(border && (x+y)%3===0) return 'bookshop';
+    if(room===1 && p.layer==='story')return ['boat','stack','blossom','lectern'][band%4];
+    if(room===2 && j?.cleared)return ['boat','blossom','guest','lectern'][band%4];
+    if(room===2)return ['stack','poster','bookshop','lectern'][band%4];
+  }
+  if(ch===3 && !front) {
+    if(border && band%4===1) return 'windmill';
+    if(room===2 && j?.cleared && band%3===0)return 'flag';
+    if(!border) return room===0?'stairs':['wing','speaker','stairs','case'][band%4];
+  }
+  if(ch===4 && room===1 && !front && band%3===0)return 'wand';
+  if(ch===5 && !front) {
+    if(j?.cleared && room===2 && x>6 && band%3===0)return 'cat';
+    if(band%9===1)return 'cat';
+    if(!border && room===1)return ['sun','tracks','down','lamp'][band%4];
+    if(!border && room===2)return band%3===0?'lamp':'stairs';
+  }
+  return fieldWallKind(ch,room,x,y,n,border,front);
+}
+
+function fieldLighting(g,scene,state) {
+  const ch=state.chapter, r=state.room, j=scene.journey;
+  if(!j)return;
+  const p=state.puzzle[scene.chapter.id];
+  const show=ch===6 || (r===2 && (ch===0 || ch===4));
+  const dark=(ch===0 && r===1 && !j.solved) || (ch===2 && r===1 && p.layer==='story');
+  const color=fieldColors[ch];
+  g.save();
+  g.globalCompositeOperation='source-atop';
+  const shade=g.createLinearGradient(0,80,0,404);
+  shade.addColorStop(0,dark?'#15294b94':show?'#28134287':'#1a253b26');
+  shade.addColorStop(.55,dark?'#21244766':show?'#3f28573d':'#38143300');
+  shade.addColorStop(1,show?'#1a203e99':'#152d3b75');
+  g.fillStyle=shade;g.fillRect(0,0,FIELD_W,FIELD_H);
+  if(show || (ch===0 && r===1)) {
+    // The spotlights fan out from the truss, initially dark in the control room.
+    const lights=[fieldCenter(3,0),fieldCenter(7,0),fieldCenter(11,0)];
+    for (const [i,pt] of lights.entries()) {
+      const x=pt.x,y=pt.y-39, end=fieldCenter(4+i*3,5);
+      const isLit=ch===6 || (r===1 ? p.sequence.includes(i) : j.cleared || i===j.route);
+      fieldLine(g,'#1b2130',[x-48,y-20,x+48,y+19],5);
+      fieldLine(g,'#a2a3a8',[x-48,y-19,x+48,y+20],1);
+      fieldPoly(g,'#293247',[x-8,y-3,x+2,y-7,x+10,y,x+1,y+8,x-8,y+6]);
+      fieldOval(g,isLit?'#fff7be':'#667387',x-4,y+4,6,4);
+      if(!isLit) continue;
+      const tint=ch===6 ? ['#ffcc7e','#d89bf9','#74d7fa'][i] : color;
+      const beam=g.createLinearGradient(x,y,end.x,end.y);
+      beam.addColorStop(0,tint+'76');beam.addColorStop(1,tint+'12');
+      fieldPoly(g,beam,[x-8,y+3,x+3,y+5,end.x+50,end.y+17,end.x-42,end.y-17]);
+      fieldGlow(g,x-3,y+3,tint,37);fieldGlow(g,end.x,end.y,tint,74);
+    }
+  } else if (ch===3 && r===1) {
+    for(const [i,open] of p.wings.entries()) {
+      const pt=fieldCenter(5+i*3,3);
+      if(open)for(let k=0;k<3;k++) {
+        const x=pt.x+k*6, y=pt.y+k*9;
+        fieldLine(g,'#e5faff99',[x,y,x+13,y-5,x+17,y-5,x+28,y-12],1.4);
+      }
+    }
+  } else if(ch===2 && j.reply!==null && r===2) {
+    // The tail points towards the near or the far row, matching the reply.
+    const pt=fieldCenter(10,1), end=j.reply===0?-18:18;
+    fieldPoly(g,'#fff6d8',[pt.x-5,pt.y-12,pt.x+end,pt.y-2,pt.x+5,pt.y-12]);
+    fieldOval(g,'#fff6d8',pt.x,pt.y-20,26,13);
+    for(let i=-1;i<=1;i++)fieldOval(g,'#804c5e',pt.x+8*i,pt.y-20,2,2);
+  }
+  if(r===2 && j.cleared) {
+    // Light travels from the last objective to the exit along the restored aisle.
+    for(let x=4;x<14;x++) {
+      const pt=fieldCenter(x,4);
+      fieldGlow(g,pt.x,pt.y,color,31);
+      if(ch===1) {
+        fieldOval(g,'#588951',pt.x+3,pt.y,4.5,2);
+        fieldOval(g,'#fe9ea2',pt.x,pt.y-4,4,4);
+        fieldOval(g,'#fff4a8',pt.x-1,pt.y-5,2,2);
+      } else {
+        fieldPoly(g,'#fff8c5',[pt.x-4,pt.y,pt.x,pt.y-5,pt.x+4,pt.y,pt.x,pt.y+5]);
+      }
+    }
+  }
+  g.restore();
+  // Pinlights over discoveries, with separate shapes to distinguish objectives.
+  for (const obj of scene.objects) {
+    if(!(obj.quest || obj.type==='journey' || (obj.type==='portal' && obj.id!=='back' && !obj.locked) || (obj.type==='exit' && !obj.locked)))continue;
+    if(obj.done && !obj.quest)continue;
+    const pt=fieldCenter(obj.x,obj.y);
+    fieldGlow(g,pt.x,pt.y-12,obj.type==='journey'?'#7dfacb':'#ffe6a1',36);
+  }
+}
+
 function fieldTerrain(scene, state) {
-  const cacheKey = scene.id + '/' + state.chapter;
+  const cacheKey = JSON.stringify([scene.id, scene.journey, scene.objects.map(o=>[o.id,o.locked,o.done]),
+    state.room===1 ? state.puzzle[scene.chapter.id] : null]);
   if (fieldTerrainCache?.key === cacheKey) return fieldTerrainCache.canvas;
   const base=fieldCanvas(FIELD_W*2,FIELD_H*2), g=base.getContext('2d');
   g.scale(2,2);
@@ -481,23 +727,27 @@ function fieldTerrain(scene, state) {
     fieldSurface(g,state.chapter,x,y,tile,state.room);
     if(tile==='#') walls.push({...fieldCenter(x,y),gx:x,gy:y});
   }));
+  fieldConnections(g,scene,state);
   walls.sort((a,b)=>a.y-b.y);
   for (const w of walls) {
     const {gx,gy,x,y}=w;
     const border=gx===0 || gy===0 || gx===14 || gy===8, front=gx===14 || gy===8;
     const rand=fieldNoise(8979 +gx*1867+gy*3221+state.chapter*347);
-    const n=rand(), kind=fieldWallKind(state.chapter,state.room,gx,gy,n,border,front);
+    const n=rand(), kind=fieldDressing(state,scene,gx,gy,n,border,front);
     // Front borders form a low embankment so that they never hide the accessible squares behind.
     const garden=state.chapter===1;
     const size=kind==='marquee' ? 94 : front ? 24+n*10 : border ? 59+n*17 : garden ? 41+n*22 : 42+n*13;
     fieldOval(g,'#213d394f',x+4,y+2,size*.29,size*.09);
-    drawFieldProp(g,kind,x,y+4,size,state.chapter,(gx+gy)%4);
+    const seated=kind==='seat' || kind==='guest';
+    drawFieldProp(g,kind,x,y+4,seated?65:size,state.chapter,(gx+gy)%(seated?6:4));
+    if(seated || state.room===2 || state.chapter===6)continue;
     if(garden && !front && n < .64) {
       drawFieldProp(g,gx<7?'pine':'blossom',x-11+rand()*4,y+8,25+rand()*13,state.chapter,(gy+1)%4);
     } else if(border && !front && n<.42) {
       drawFieldProp(g,'bush',x-14,y+5,23,state.chapter,gy%3);
     }
   }
+  fieldLighting(g,scene,state);
   fieldTerrainCache={key:cacheKey,canvas:base};
   return base;
 }
@@ -517,6 +767,7 @@ const fieldMemories = [
 function fieldObjectKind(obj,state) {
   switch (obj.type) {
     case 'member': case 'battle': case 'ensemble': return '';
+    case 'journey': return obj.art;
     case 'record': return fieldRelics[state.chapter][Number(obj.id.slice(-1))];
     case 'memory': return fieldMemories[state.chapter][state.room===1 ? 1 : 0];
     case 'clue': return 'notice';
@@ -529,6 +780,10 @@ function fieldObjectKind(obj,state) {
 function fieldObjective(scene,state) {
   const active = type => scene.objects.find(o=>o.type===type && !o.done);
   if (state.chapter===6) return (!state.finalMet && active('ensemble')) || active('battle');
+  if(state.room===1 && !active('puzzle') && active('journey')) {
+    if(state.chapter===2 && active('memory'))return active('memory');
+    return active('journey');
+  }
   return active('member') || (state.room===1 && active('puzzle') && scene.objects.find(o=>o.type==='clue'))
     || active('battle') || scene.objects.find(o=>(o.id==='forward' || o.type==='exit') && !o.locked);
 }
@@ -538,26 +793,42 @@ function fieldControlLit(obj,state,scene) {
   if (obj.done) return true;
   if(state.chapter===3) return p.wings[i];
   if(state.chapter===0) return p.sequence.includes(i);
+  if(state.chapter===2) return i===0 ? p.layer==='story' : i===1 ? !!p.sequence.length : p.sequence.length===3;
   return Boolean(p.values[i]);
+}
+
+function fieldSetting(obj, state, scene) {
+  if(obj.type!=='puzzle')return '';
+  const p=state.puzzle[scene.chapter.id], i=obj.control;
+  if(state.chapter===0)return p.sequence.includes(i)?'점등':'';
+  if(state.chapter===2)return i===0 ? (p.layer==='story'?'이야기':'현실') : i===1 ? p.sequence.length+'/3' : '';
+  if(state.chapter===3)return p.wings[i]?'펼침':'접힘';
+  return ({winter:'겨울',spring:'봄',heal:'회복',guard:'보호',break:'돌파',sun:'해',moon:'달',left:'왼쪽',right:'오른쪽',up:'위',down:'아래'})[p.values[i]] || '';
 }
 
 export function renderField(scene, state, sprite) {
   const target=fieldObjective(scene,state);
+  // The mobile interaction button already names any object beside the player.
+  const nearby=scene.objects.some(o=>o.near);
   const tiles=scene.tiles.flatMap((row,y)=>[...row].map((v,x)=>v==='#' ? '' :
     `<button type="button" class="field-tile" data-action="walk" data-x="${x}" data-y="${y}" tabindex="-1" aria-label="이동 ${x}, ${y}"></button>`)).join('');
   const objects=scene.objects.map(obj=>{
     const kind=fieldObjectKind(obj,state);
     const active=fieldControlLit(obj,state,scene);
-    const status=obj.locked?'조건 필요':obj.done?'완료':active?'작동 중':'';
+    const opt=!!obj.quest || obj.type==='journey';
+    const goal=obj.id===target?.id;
+    const setting=fieldSetting(obj,state,scene);
+    const status=obj.locked?'조건 필요':setting || (obj.done&&!obj.quest?'완료':opt?'곁이야기':active?'작동 중':'');
     let art;
-    if (kind) art=`<canvas class="field-prop" data-prop="${kind}" data-variant="${obj.control ?? 0}" width="72" height="94" aria-hidden="true"></canvas>`;
+    if (kind) art=`<canvas class="field-prop" data-prop="${fieldEscape(kind)}" data-variant="${obj.control ?? 0}" width="72" height="94" aria-hidden="true"></canvas>`;
     else if(obj.type==='ensemble') art=`<span class="field-ensemble">${state.met.map(id=>sprite('member',id)).join('')}</span>`;
     else art=obj.type==='member' ? sprite('member',obj.member) : sprite('cast',state.chapter===6 ? 7 : state.chapter+1);
-    const cls=['field-object', obj.near && 'field-near',obj.locked && 'field-locked',obj.done && 'field-done',active && 'field-lit',obj.id===target?.id && 'field-goal'].filter(Boolean).join(' ');
+    const mark=goal?'◆':opt && (!obj.done || obj.quest)?'✦':obj.type==='puzzle' && active?(obj.done?'✓':'●'):'';
+    const cls=['field-object',obj.near && 'field-near',obj.locked && 'field-locked',obj.done && !obj.quest && 'field-done',active && 'field-lit',opt && 'field-side',goal && 'field-goal',goal && !nearby && 'field-current'].filter(Boolean).join(' ');
     const name=fieldEscape(obj.name), title=[name,status].filter(Boolean).join(' · ');
     const action=`data-action="object" data-id="${fieldEscape(obj.id)}" data-x="${obj.x}" data-y="${obj.y}"`;
     // Paint overlapping scenery in depth order; its tile keeps a frontmost click target.
-    return `<div class="${cls}" ${action} title="${title}" aria-hidden="true"><span class="field-base"></span>${art}<span class="field-label">${name}${obj.locked?' · 잠김':''}</span></div><button type="button" class="map-object field-target" ${action} title="${title}" aria-label="${title}" ${state.mode==='explore'?'':'disabled'}></button>`;
+    return `<div class="${cls}" ${action} title="${title}" aria-hidden="true"><span class="field-base"></span>${art}${mark?'<span class="field-pin">'+mark+'</span>':''}<span class="field-label">${name}${obj.locked?' · 잠김':setting?' · '+setting:''}</span></div><button type="button" class="map-object field-target" ${action} title="${title}" aria-label="${title}" ${state.mode==='explore'?'':'disabled'}></button>`;
   }).join('');
   return `<div class="map-board field-board field-ch-${state.chapter}" role="group" tabindex="0" aria-label="${fieldEscape(scene.title)} 탐험 지도. 밝은 길을 누르거나 방향키로 이동하고 E로 조사합니다."><div class="field-horizon world-art world-${Math.min(state.chapter,5)}" aria-hidden="true"></div><canvas class="field-ground" width="${FIELD_W*2}" height="${FIELD_H*2}" aria-hidden="true"></canvas><canvas class="field-route" width="${FIELD_W}" height="${FIELD_H}" aria-hidden="true"></canvas><div class="field-tiles" aria-hidden="true" ${state.mode==='explore'?'':'inert'}>${tiles}</div>${objects}<div class="map-player field-player" data-x="${state.position.x}" data-y="${state.position.y}">${sprite('cast',0)}</div></div>`;
 }
@@ -582,6 +853,10 @@ export function fieldRoute(scene,start,goal) {
 export function paintField(root, scene, state, destination=null) {
   const board=root.querySelector('.field-board');
   if(!board) return;
+  board.dataset.room=String(state.room);
+  board.dataset.show=scene.journey?.cleared || state.chapter===6 ? 'encore' : state.room===1 && scene.journey?.solved ? 'lit' : 'arrival';
+  board.style.setProperty('--field-accent',fieldColors[state.chapter]);
+  board.style.setProperty('--field-set',fieldSets[state.chapter][state.room]);
   board.querySelector('.field-ground').getContext('2d').drawImage(fieldTerrain(scene,state),0,0);
   for(const node of board.querySelectorAll('[data-x][data-y]')) {
     const p=fieldCenter(Number(node.dataset.x),Number(node.dataset.y));

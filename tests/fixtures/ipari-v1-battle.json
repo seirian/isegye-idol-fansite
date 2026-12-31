@@ -1,0 +1,200 @@
+{
+  "version": 1,
+  "mapRevision": 3,
+  "mode": "battle",
+  "chapter": 0,
+  "room": 1,
+  "position": {
+    "x": 11,
+    "y": 4
+  },
+  "player": {
+    "hp": 90,
+    "maxHp": 100,
+    "attack": 12,
+    "focus": 6,
+    "level": 1
+  },
+  "met": [
+    "jingburger"
+  ],
+  "defeated": [],
+  "solved": [
+    "first-light"
+  ],
+  "records": [],
+  "memories": [],
+  "upgrades": [],
+  "puzzle": {
+    "first-light": {
+      "sequence": [
+        0,
+        1,
+        2
+      ],
+      "values": [
+        null,
+        null,
+        null
+      ],
+      "layer": "real",
+      "wings": [
+        false,
+        true,
+        false
+      ],
+      "attempts": 3
+    },
+    "winter-spring": {
+      "sequence": [],
+      "values": [
+        null,
+        null,
+        null
+      ],
+      "layer": "real",
+      "wings": [
+        false,
+        true,
+        false
+      ],
+      "attempts": 0
+    },
+    "paper-city": {
+      "sequence": [],
+      "values": [
+        null,
+        null,
+        null
+      ],
+      "layer": "real",
+      "wings": [
+        false,
+        true,
+        false
+      ],
+      "attempts": 0
+    },
+    "going-out": {
+      "sequence": [],
+      "values": [
+        null,
+        null,
+        null
+      ],
+      "layer": "real",
+      "wings": [
+        false,
+        true,
+        false
+      ],
+      "attempts": 0
+    },
+    "together": {
+      "sequence": [],
+      "values": [
+        null,
+        null,
+        null
+      ],
+      "layer": "real",
+      "wings": [
+        false,
+        true,
+        false
+      ],
+      "attempts": 0
+    },
+    "next-page": {
+      "sequence": [],
+      "values": [
+        null,
+        null,
+        null
+      ],
+      "layer": "real",
+      "wings": [
+        false,
+        true,
+        false
+      ],
+      "attempts": 0
+    }
+  },
+  "dialogue": null,
+  "pending": null,
+  "choice": null,
+  "battle": {
+    "name": "소음 요정",
+    "description": "공격 예고를 배우는 첫 상대. 크게 숨을 들이쉬면 방어하자.",
+    "mechanic": "plain",
+    "id": "first-light-guardian",
+    "maxHp": 140,
+    "attack": 10,
+    "boss": false,
+    "hp": 128,
+    "turn": 1,
+    "phase": 0,
+    "exposed": 0,
+    "counter": false,
+    "previousMove": "attack",
+    "lastMove": "attack",
+    "field": {
+      "allies": [
+        {
+          "id": "hero",
+          "x": 4,
+          "y": 3
+        },
+        {
+          "id": "jingburger",
+          "x": 1,
+          "y": 3
+        }
+      ],
+      "leader": {
+        "id": "leader",
+        "x": 5,
+        "y": 3
+      },
+      "echo": null,
+      "active": "hero",
+      "target": "leader",
+      "moved": [],
+      "acted": [],
+      "guard": 0,
+      "silence": false
+    }
+  },
+  "checkpoint": {
+    "id": "first-light-guardian",
+    "phase": 0,
+    "chapter": 0,
+    "room": 1,
+    "position": {
+      "x": 11,
+      "y": 4
+    }
+  },
+  "log": [
+    "다가오는 일격 · 일행 체력 −10.",
+    "이파리의 공격 · 소음 요정에게 12 피해.",
+    "소음 요정 · 친선 전투 시작. 적의 예고를 먼저 확인하세요.",
+    "여섯 이름 위로 조명이 켜진다. 객석 끝에서 누군가 처음으로 손뼉을 친다. 체력 15, 응원 3 회복.",
+    "불빛이 이어집니다. 3/3",
+    "불빛이 이어집니다. 2/3",
+    "불빛이 이어집니다. 1/3",
+    "꺼진 조명실에 도착했습니다."
+  ],
+  "help": false,
+  "failures": 0,
+  "stats": {
+    "steps": 33,
+    "turns": 1,
+    "seconds": 0,
+    "battles": 0,
+    "retries": 0
+  },
+  "finalMet": false,
+  "finalContributions": []
+}
