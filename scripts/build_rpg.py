@@ -18,10 +18,11 @@ import re
 ROOT = Path(__file__).resolve().parents[1]
 BRANCH = "feature/ipari-rpg"
 GAME = "ipari-chronicle"
-STORAGE_KEY = "isegye:rpg:v1"
-SOURCES = ("rpg/fonts.js", "rpg/content.js", "rpg/tactics.js", "rpg/engine.js", "rpg/field.js",
-           "rpg/tactics-view.js", "rpg/story.js", "rpg/app.js")
-STYLES = ("rpg/styles.css", "rpg/field.css", "rpg/tactics.css", "rpg/story.css")
+STORAGE_KEY = "isegye:rpg:v2"
+SOURCES = ("rpg/fonts.js", "rpg/content.js", "rpg/journey.js", "rpg/tactics.js", "rpg/combat.js",
+           "rpg/engine.js", "rpg/field.js",
+           "rpg/tactics-view.js", "rpg/story.js", "rpg/ticket.js", "rpg/app.js")
+STYLES = ("rpg/styles.css", "rpg/field.css", "rpg/tactics.css", "rpg/story.css", "rpg/encore.css")
 ART_NAMES = ("worlds", "members", "cast", "meetings", "scenery")
 FONT_FAMILIES = {"Gowun Dodum": "GowunDodum", "Jua": "Jua"}
 MAX_ART_BYTES = 4 * 1024 * 1024
@@ -166,7 +167,7 @@ def assemble(root: Path = ROOT) -> tuple[bytes, dict]:
         raise ValueError("RPG HTML must be between 10 KiB and 8 MiB")
     metadata = {
         "review": "ipari-rpg", "branch": BRANCH, "commit": os.getenv("GITHUB_SHA", "local"),
-        "mode": "rpg-preview", "game": GAME, "version": 1,
+        "mode": "rpg-preview", "game": GAME, "version": 1, "gameVersion": "2.0",
         "builtAt": datetime.now(timezone.utc).isoformat(),
         "htmlSha256": digest(raw), "htmlBytes": len(raw), "storageKey": STORAGE_KEY,
         "generatedArtwork": True, "artworkPacked": len(art), "artworkKeys": list(ART_NAMES),

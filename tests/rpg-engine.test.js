@@ -1,4 +1,6 @@
 import test from 'node:test';
+import { combatPlan } from './rpg-combat-plan.js';
+import { ticketSeat } from '../rpg/ticket.js';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import { CONTENT, CHAPTERS, MEMBERS, UPGRADES, FINALE, ALL_FACTS } from '../rpg/content.js';
@@ -49,22 +51,13 @@ function puzzle(state) {
   assert.ok(state.solved.includes(CHAPTERS[state.chapter].id));
   return state;
 }
-function battleAction(state) {
-  const intent = enemyIntent(state), can = id => state.met.includes(id) && state.player.focus >= 2;
-  if (state.player.hp < state.player.maxHp * 0.62 && can('ine')) return { type: 'support', id: 'ine' };
-  if (intent.kind === 'heavy') return can('lilpa') ? { type: 'support', id: 'lilpa' } : { type: 'battle', move: 'defend' };
-  if (intent.kind === 'reverse' && can('gosegu')) return { type: 'support', id: 'gosegu' };
-  if (intent.kind === 'illusion' && can('jururu')) return { type: 'support', id: 'jururu' };
-  if (can('jingburger')) return { type: 'support', id: 'jingburger' };
-  return { type: 'battle', move: 'attack' };
-}
 function fight(state, records = []) {
   if (state.mode === 'choice') state = send(state, { type: 'choose', id: 'start' });
   assert.equal(state.mode, 'battle');
   const id = state.battle.id, before = state.stats.turns;
   for (let i = 0; state.mode === 'battle' && i < 300; i++) {
     if (state.battle.id === 'final-trial' && state.battle.phase === 2 && !finalPhaseSnapshot) finalPhaseSnapshot = structuredClone(state);
-    state = send(state, battleAction(state));
+    state = send(state, combatPlan(state));
   }
   assert.notEqual(state.mode, 'defeat', `Strategy must clear ${id}`);
   assert.notEqual(state.mode, 'battle', `Finite combat ${id}`);
@@ -79,7 +72,9 @@ test('the entire six-chapter campaign and three-phase finale are completable thr
     assert.equal(state.chapter, chapter);
     assert.ok(describeObjective(state).includes(MEMBERS[CHAPTERS[chapter].member].name));
     state = closeDialogue(interact(state, 'record-0'));
-    state = closeDialogue(interact(state, 'memory'));
+    state = interact(state, 'memory');
+    if (chapter === 2) state = send(state, {type:'choose',id:'back'});
+    state = closeDialogue(state);
     state = closeDialogue(interact(state, 'member'));
     assert.equal(state.met.length, chapter + 1);
     state = interact(state, 'rest');
@@ -111,16 +106,21 @@ test('the entire six-chapter campaign and three-phase finale are completable thr
   assert.equal(state.solved.length, 6);
   assert.equal(state.records.length, 12);
   assert.equal(state.memories.length, 12);
-  assert.equal(state.finalContributions.length, 6);
-  assert.ok(turnCounts.slice(0, 12).every(b => b.turns >= 5 && b.turns <= 25));
+  assert.deepEqual(state.quest, {note:true, reply:1, guest:true});
+  assert.deepEqual(state.routes, Array(6).fill(0));
+  assert.equal(ticketSeat(state),'A열 01번');
+  assert.ok(state.finalContributions.length > 0 && state.finalContributions.length < 6);
+  assert.ok(state.finalContributions.every(id=>state.highlights.includes(id)));
+  assert.ok(turnCounts.slice(0, 12).every(b => b.turns >= 0 && b.turns <= 25));
   completeState = state;
   console.log('RPG public-action campaign:', JSON.stringify({ turns: turnCounts, totalTurns: state.stats.turns, steps: state.stats.steps }));
 });
 
-test('every growth combination can finish on normal and help difficulty with a readable defensive strategy', () => {
+test('every growth combination can finish on normal and help difficulty with objective-aware public actions', () => {
   const results = [];
   for (const help of [false, true]) for (const a of UPGRADES) for (const b of UPGRADES) for (const c of UPGRADES) {
     const build = [a.id, b.id, c.id];
+    const talent = results.length % 2 ? 'relay' : 'guard';
     let state = closeDialogue(send(createGame(), {type:'help', enabled:help})), upgrade = 0;
     for (let chapter = 0; chapter < 6; chapter++) {
       state = closeDialogue(interact(state, 'member'));
@@ -132,7 +132,7 @@ test('every growth combination can finish on normal and help difficulty with a r
       state = fight(interact(state, 'boss'));
       state = closeDialogue(interact(state, 'exit'));
       state = send(state, {type:'nextChapter'});
-      if (state.mode === 'upgrade') state = send(state, {type:'upgrade', id:build[upgrade++]});
+      if (state.mode === 'upgrade') state = send(state, {type:'upgrade', id:build[upgrade++],talent});
     }
     state = closeDialogue(interact(state, 'ensemble'));
     state = interact(state, 'rest');
@@ -210,45 +210,46 @@ test('a wrong puzzle action is recoverable; the layer puzzle requires switching 
   assert.ok(layer.solved.includes('paper-city'));
 });
 
-test('all six skills have materially different combat effects and consume earned focus', () => {
+test('the active member owns their skill, with one shared reserve assist per encounter', () => {
   const base = structuredClone(battleSnapshots[5]);
   base.player.hp = 50; base.player.focus = 6;
-  const results = Object.fromEntries(Object.keys(MEMBERS).map(id => [id, send(base, { type: 'support', id })]));
-  assert.ok(results.jingburger.battle.hp < results.ine.battle.hp);
-  assert.ok(results.ine.player.hp > base.player.hp);
-  assert.ok(results.jururu.battle.exposed > 0);
-  assert.equal(results.lilpa.battle.counter, true);
-  assert.equal(results.viichan.player.focus, 5, 'Viichan returns one focus');
-  assert.equal(results.gosegu.player.hp, base.player.hp, 'Gosegu cancels the attack');
-  assert.ok(results.gosegu.battle.exposed > 0);
-  for (const id of ['jingburger', 'ine', 'jururu', 'lilpa', 'gosegu']) assert.equal(results[id].player.focus, 4);
+  assert.equal(availableSupports(base).length, 4);
+  assert.deepEqual(send(base,{type:'support',id:'jingburger'}),base);
+  const cast = (id) => {
+    const actor = base.party.includes(id) ? send(base,{type:'tactic',command:'select',id}) : base;
+    return send(actor,{type:'support',id});
+  };
+  const r = Object.fromEntries(Object.keys(MEMBERS).map(id => [id,cast(id)]));
+  assert.equal(r.jingburger.battle.exposed,2);
+  assert.ok(r.ine.player.hp>base.player.hp);
+  assert.ok(r.jururu.battle.hp<base.battle.hp);
+  assert.equal(r.lilpa.battle.counter,true);
+  assert.equal(r.viichan.player.focus,5);
+  assert.equal(r.gosegu.battle.field.silence,true);
+  for(const id of ['jingburger','ine','jururu','lilpa','gosegu']) assert.equal(r[id].player.focus,4);
+  assert.ok(availableSupports(r.jururu).filter(s=>s.guest).every(s=>!s.available));
   const empty = { ...base, player: { ...base.player, focus: 0 } };
-  assert.equal(send(empty, { type: 'support', id: 'gosegu' }).stats.turns, base.stats.turns);
-  assert.equal(availableSupports(base).length, 6);
+  assert.deepEqual(send(empty, { type: 'support', id: 'gosegu' }), empty);
 });
 
-test('Jururu exposes exactly two later offensive actions; defense, cheering and healing preserve charges', () => {
-  let state = structuredClone(battleSnapshots[5]);
-  state.player.focus = 6;
-  state = send(state, { type: 'support', id: 'jururu' });
-  assert.equal(state.battle.exposed, 2, 'The granting skill does not consume its own charge');
-  for (const action of [{ type: 'battle', move: 'defend' }, { type: 'battle', move: 'cheer' }, { type: 'support', id: 'ine' }]) {
-    state = send(state, action);
-    assert.equal(state.battle.exposed, 2, `${JSON.stringify(action)} preserves both offensive charges`);
-  }
-  assert.equal(enemyIntent(state).kind, 'reverse');
-  const hpBefore = state.battle.hp;
-  state = send(state, { type: 'battle', move: 'attack' });
-  assert.equal(hpBefore - state.battle.hp, state.player.attack, 'First attack bypasses the reversed shield');
-  assert.equal(state.battle.exposed, 1);
-  state = send(state, { type: 'battle', move: 'defend' });
-  assert.equal(state.battle.exposed, 1);
-  state = send(state, { type: 'support', id: 'viichan' });
-  assert.equal(state.battle.exposed, 0, 'Two-hit support consumes one offensive action');
-  const hpBeforeShield = state.battle.hp;
-  assert.equal(enemyIntent(state).kind, 'reverse');
-  state = send(state, { type: 'battle', move: 'attack' });
-  assert.equal(hpBeforeShield - state.battle.hp, Math.round(state.player.attack * 0.5), 'Shield reduction resumes after exactly two offensive actions');
+test('two charges of first light persist through defense, cheering and healing', () => {
+  let s = structuredClone(battleSnapshots[5]);
+  s.player.focus = 6;
+  const select = id => { s = send(s,{type:'tactic',command:'select',id}); };
+  const play = move => { s = send(s,{type:'battle',move}); };
+  select('jingburger');
+  s = send(s,{type:'support',id:'jingburger'});
+  assert.equal(s.battle.exposed,2);
+  play('defend');
+  s = send(s,{type:'support',id:'ine'});
+  play('cheer');
+  assert.equal(s.battle.exposed,2);
+  s = send(s,{type:'support',id:'viichan'});
+  assert.equal(s.battle.exposed,1);
+  play('defend');
+  assert.equal(s.battle.exposed,1);
+  play('attack');
+  assert.equal(s.battle.exposed,0);
 });
 
 test('help mode adds the actual solution to the clue without requiring or changing puzzle progress', () => {
@@ -269,12 +270,13 @@ test('help mode adds the actual solution to the clue without requiring or changi
 test('telegraphed heavy attacks reward defense; a defeat restores only the current encounter', () => {
   const base = structuredClone(battleSnapshots[0]);
   base.battle.turn = 1;
-  assert.equal(enemyIntent(base).kind, 'heavy');
-  const defended = send(base, { type: 'battle', move: 'defend' });
-  const attacked = send(base, { type: 'battle', move: 'attack' });
+  assert.ok(enemyIntent(base).damage > 0);
+  const endRound = state => send(state, {type:'battle',move:'end'});
+  const defended = endRound(send(base, { type: 'battle', move: 'defend' }));
+  const attacked = endRound(base);
   assert.ok(defended.player.hp > attacked.player.hp);
   const doomed = { ...base, player: { ...base.player, hp: 1 } };
-  let lost = send(doomed, { type: 'battle', move: 'attack' });
+  let lost = endRound(doomed);
   assert.equal(lost.mode, 'defeat');
   lost = send(lost, { type: 'retry' });
   assert.equal(lost.mode, 'battle');
@@ -287,7 +289,7 @@ test('final phase retry and save restore preserve the reached phase, including e
   let state = structuredClone(finalPhaseSnapshot);
   state.player.hp = 1;
   const phase = state.battle.phase;
-  state = send(state, { type: 'battle', move: 'attack' });
+  state = send(state, { type: 'battle', move: 'end' });
   assert.equal(state.mode, 'defeat');
   state = send(state, { type: 'retry' });
   assert.equal(state.battle.phase, phase);

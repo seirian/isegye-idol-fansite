@@ -14,6 +14,8 @@ class RPGProductionTests(unittest.TestCase):
         self.payload={p.relative_to(self.out).as_posix():p.read_bytes() for p in self.out.rglob('*') if p.is_file()}
         self.payload['build-info.json']=json.dumps({'rpgGame':self.game}).encode()
     def test_exact_artifact_and_sources_bound_to_release(self):
+        self.assertEqual(self.game['gameVersion'],'2.0')
+        self.assertEqual(self.game['storageKey'],'isegye:rpg:v2')
         self.assertEqual(deploy.rpg_artifact(self.payload),self.game)
         self.assertIn(b'data-rpg-return',self.payload[builder.HTML_PATH])
         for file in (builder.HTML_PATH,*self.game['cardAssets']):

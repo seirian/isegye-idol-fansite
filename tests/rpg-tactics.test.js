@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { CHAPTERS, FINALE } from '../rpg/content.js';
-import { createGame, dispatch, restore, serialize } from '../rpg/engine.js';
+import { createGame, currentScene, dispatch, restore, serialize } from '../rpg/engine.js';
 import { createTacticalField, restoreTacticalField, tacticalMoves, tacticalTarget, tacticalFlank, tacticalApproach, tacticalTerrain } from '../rpg/tactics.js';
 
 // Open an encounter through the same dialogue and battle confirmation as the UI.
@@ -9,9 +9,10 @@ function enter(boss=false) {
   let s=createGame();
   while (s.mode==='dialogue') s=dispatch(s,{type:'dialogueNext'});
   const chapter=CHAPTERS[0];
-  s.met=[chapter.member]; s.room=boss ? 2 : 1;
+  s.met=[chapter.member]; s.party=[chapter.member]; s.room=boss ? 2 : 1;
   if (boss) { s.solved=[chapter.id]; s.defeated=[chapter.encounters[0].id]; s.stats.battles=1; }
-  s.position={x:9,y:4};
+  const scene=currentScene(s), target=scene.objects.find(o=>o.id===(boss?'boss':'guardian'));
+  s.position=[[1,0],[-1,0],[0,1],[0,-1]].map(([dx,dy])=>({x:target.x+dx,y:target.y+dy})).find(p=>scene.tiles[p.y]?.[p.x]==='.');
   s=dispatch(s,{type:'interact',id:boss ? 'boss' : 'guardian'});
   s=dispatch(s,{type:'choose',id:'start'});
   assert.equal(s.mode,'battle');
@@ -52,7 +53,7 @@ test('cover mitigates an enemy strike, flanking increases damage, and exhausted 
   const sheltered=structuredClone(s);
   sheltered.battle.field.leader={id:'leader',x:4,y:3};
   sheltered.battle.field.allies[0]={id:'hero',x:3,y:3};
-  assert.ok(dispatch(sheltered,{type:'battle',move:'cheer'}).player.hp>dispatch(exposed,{type:'battle',move:'cheer'}).player.hp);
+  assert.ok(dispatch(sheltered,{type:'battle',move:'end'}).player.hp>dispatch(exposed,{type:'battle',move:'end'}).player.hp);
   exposed.battle.field.allies[1]={id:'jingburger',x:4,y:3};
   assert.equal(tacticalFlank(exposed),true);
   const after=dispatch(exposed,{type:'battle',move:'attack'});
@@ -71,6 +72,7 @@ test('a separate enemy can be targeted and dispersed without damaging the leader
   s=tactic(s,'target',{id:'echo'});
   assert.equal(tacticalTarget(s).id,'echo');
   s.player.focus=6; s.battle.field.echo.hp=1;
+  s=tactic(s,'select',{id:'jingburger'});
   s=dispatch(s,{type:'support',id:'jingburger'});
   assert.equal(s.battle.hp,leaderHp);
   assert.equal(s.battle.field.echo.hp,0);
@@ -82,7 +84,9 @@ test('old battle saves deploy the new squad intact and invalid deployments are r
   const s=enter();
   delete s.battle.field;
   s.battle.turn=3; s.battle.hp=45; s.player.hp=65;
-  const restored=restore(serialize(s));
+  assert.equal(restore(JSON.stringify(s)),null,'A v2 battle requires a field');
+  s.version=1;
+  const restored=restore(JSON.stringify(s));
   assert.ok(restored);
   assert.equal(restored.battle.hp,45);
   assert.equal(restored.player.hp,65);

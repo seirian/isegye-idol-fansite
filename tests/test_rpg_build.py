@@ -38,7 +38,7 @@ class RPGBuilderTests(unittest.TestCase):
             self.write(relative, "// fixture module\n")
         self.write("rpg/content.js", "export const CHAPTERS = [{ id: 'first' }];\n")
         self.write("rpg/engine.js", "import { CHAPTERS } from './content.js';\n"
-                   "export const SAVE_KEY = 'isegye:rpg:v1';\n"
+                   "export const SAVE_KEY = 'isegye:rpg:v2';\n"
                    "export function createGame() { return {chapter: CHAPTERS[0].id}; }\n")
         self.write("rpg/app.js", "import { createGame, SAVE_KEY } from './engine.js';\n"
                    "document.body.dataset.game = createGame().chapter;\n")
@@ -66,7 +66,7 @@ class RPGBuilderTests(unittest.TestCase):
         text = raw.decode()
         self.assertEqual(metadata["htmlSha256"], hashlib.sha256(raw).hexdigest())
         self.assertEqual(metadata["htmlBytes"], len(raw))
-        self.assertEqual(metadata["storageKey"], "isegye:rpg:v1")
+        self.assertEqual(metadata["storageKey"], "isegye:rpg:v2")
         self.assertFalse(metadata["productionWrites"])
         self.assertFalse(metadata["playtime"]["humanMeasured"])
         self.assertTrue(metadata["sourceReady"])

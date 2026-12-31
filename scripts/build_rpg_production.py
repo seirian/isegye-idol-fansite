@@ -29,7 +29,7 @@ def build(out=None):
         data=source_bytes(ROOT,f'rpg/assets/{name}.webp')
         relative=f'assets/rpg/{name}.webp'
         target(out,relative).write_bytes(data);cards[relative]=digest(data)
-    return {'game':'ipari-chronicle','version':1,'approval':APPROVAL,'route':ROUTE,'htmlPath':HTML_PATH,
+    return {'game':'ipari-chronicle','version':1,'gameVersion':source['gameVersion'],'approval':APPROVAL,'route':ROUTE,'htmlPath':HTML_PATH,
             'htmlSha256':digest(raw),'htmlBytes':len(raw),'storageKey':STORAGE_KEY,'generatedArtwork':True,
             'counts':{'chapters':6,'rooms':19,'members':6},'playtime':source['playtime'],
             'cardAssets':cards,'sourceHashes':source['sourceHashes']}
