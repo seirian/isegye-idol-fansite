@@ -1,6 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import '../fangames/engine.js';
+import {steerCourier} from './courier-driver.mjs';
 
 const Engine = globalThis.CourierEngine;
 const frame = 1 / 60;
@@ -87,8 +88,8 @@ test('movement normalizes diagonals and bounds delayed or invalid frames', () =>
 
 test('a genuine collection route delivers, pauses for a choice and resumes the next wave', () => {
   const state = Engine.create('ine', 21);
-  while (state.cargo < state.required) {
-    const next = state.stars.toSorted((a, b) => Math.hypot(a.x - state.x, a.y - state.y) - Math.hypot(b.x - state.x, b.y - state.y))[0];
+  for(let attempts=0; attempts<24 && state.cargo<state.required && state.mode==='playing'; attempts++) {
+    const next = state.stars.filter(letter=>letter.availableAt<=state.elapsed).toSorted((a, b) => Math.hypot(a.x - state.x, a.y - state.y) - Math.hypot(b.x - state.x, b.y - state.y))[0];
     routeTo(state, next);
   }
   assert.ok(state.stats.letters >= 8);
@@ -234,7 +235,7 @@ test('all six skills have distinct live effects and enforce cooldowns', () => {
     switch (member.id) {
       case 'ine': assert.equal(state.shieldTime, 4); assert.ok(state.enemies[0].x > state.x + 150); break;
       case 'jing': assert.equal(state.slowTime, 5); break;
-      case 'lilpa': assert.equal(state.hasteTime, 4); assert.equal(state.shieldTime, 1); break;
+      case 'lilpa': assert.equal(state.hasteTime, 4); assert.equal(state.shieldTime, 2.25); break;
       case 'jururu': assert.equal(state.magnetTime, 4); break;
       case 'gosegu': assert.equal(state.enemies[0].stunTime, 3.2); assert.ok(state.enemies[0].x > state.x + 200); break;
       case 'viichan': assert.equal(state.hearts, 3); assert.equal(state.magnetTime, 2); break;
@@ -296,7 +297,7 @@ function stageFixture(stage, loadout = [], choice = 'magnet', difficulty = 'easy
   return s;
 }
 
-test('default and explicit easy reproduce the original seeded round and random sequence', () => {
+test('default and explicit easy reproduce the same 2.0 seeded round and random sequence', () => {
   assert.deepEqual(Object.keys(Engine.DIFFICULTIES),['easy','normal','hard']);
   const original=Engine.create('ine',770);
   for (const input of ['easy',null,'__proto__','legendary',{}]) {
@@ -304,17 +305,16 @@ test('default and explicit easy reproduce the original seeded round and random s
   }
   assert.equal(original.difficulty,'easy');
   assert.equal(original._rng,3591614899);
-  // Frozen gameplay trace from the previous release, including movement,
-  // one dash and one skill. No new attack decision may consume easy's RNG.
+  // Frozen 2.0 trace including formations, movement, a dash and one skill.
   for (let i=0;i<300;i++) {
     if (i===42) Engine.dash(original);
     if (i===160) Engine.skill(original);
     Engine.update(original,1/30,{x:Math.cos(i/90),y:Math.sin(i/65)});
   }
-  assert.equal(original._rng,2200061165);
-  assert.deepEqual([original.hearts,original.score,original.stats.letters,original.stats.shots],[3,170,2,4]);
+  assert.equal(original._rng,2448249653);
+  assert.deepEqual([original.hearts,original.score,original.stats.letters,original.stats.shots],[3,270,2,9]);
   assert.deepEqual(original.enemies.slice(0,3).map(e=>[e.kind,Math.round(e.x),Math.round(e.y)]),
-    [['jelly',908,998],['jelly',1372,1368],['jelly',1154,1535]]);
+    [['jelly',908,998],['jelly',1112,1101],['jelly',1152,1102]]);
 });
 
 test('difficulty changes enemy and boss pace while retaining route layout, HP, quotas and reward offers', () => {
@@ -533,6 +533,109 @@ test('complementary perks evolve once, produce their advertised attacks and shor
   assert.ok(base>evolved*1.5, `basic ${base.toFixed(1)}s, offensive ${evolved.toFixed(1)}s`);
 });
 
+test('postmarks charge on fresh letters, trigger on the next one and survive a reward pause', () => {
+  const s=Engine.create('lilpa',16);
+  function collect(dropped=false) {
+    s.stars=[{x:s.x,y:s.y,availableAt:0,dropped}];
+    Engine.update(s,frame);
+  }
+  for(let i=0;i<5;i++) collect();
+  assert.deepEqual([s.charge,s.surgeTime,s.stats.surges],[10,0,0]);
+  const score=s.score;
+  collect(true);
+  assert.equal(s.score,score);
+  assert.equal(s.stats.letters,5);
+  assert.equal(s.charge,10);
+  s.dashCooldown=2;
+  collect();
+  assert.equal(s.dashCooldown,0);
+  assert.equal(s.charge,0);
+  assert.equal(s.stats.surges,1);
+  assert.ok(s.surgeTime>2.9);
+  s.x=s.beacon.x; s.y=s.beacon.y;
+  collect();
+  const remaining=s.surgeTime;
+  assert.equal(s.mode,'upgrade');
+  advance(s,2);
+  assert.ok(Engine.chooseUpgrade(s,'speed'));
+  assert.equal(s.surgeTime,remaining);
+  assert.ok(s.evolutions.some(e=>e.id==='lilpa'));
+  advance(s,3.1);
+  assert.equal(s.surgeTime,0);
+});
+
+test('first draft includes the primary, one companion and the recipe in rotating positions', () => {
+  for(const member of Engine.MEMBER_LIST) {
+    const positions=new Set();
+    for(let seed=0;seed<24;seed++) {
+      const s=Engine.create(member.id,seed);
+      Object.assign(s,{x:s.beacon.x,y:s.beacon.y,cargo:s.required});
+      Engine.update(s,frame);
+      const signature=globalThis.CourierWeapons.primaries[member.id];
+      assert.ok(s.draft.includes(signature.requires));
+      const index=s.draft.indexOf(member.id);
+      assert.ok(index>=0);
+      positions.add(index);
+      const other=s.draft.find(id=>id!==member.id && id!==signature.requires);
+      assert.ok(globalThis.CourierWeapons.supports.some(w=>w.id===other));
+      assert.ok(Engine.chooseUpgrade(s,other));
+      assert.equal(s.support,other);
+      assert.equal(s.supportLevel,1);
+    }
+    assert.equal(positions.size,3);
+  }
+});
+
+test('endless routes wrap, scale, cap gear and still give three usable choices', () => {
+  const s=Engine.create('viichan',929,'normal',true);
+  const original=s.stars;
+  for(let i=0;i<55;i++) {
+    Object.assign(s,{x:s.beacon.x,y:s.beacon.y,cargo:s.required,boss:null});
+    Engine.update(s,frame);
+    assert.equal(s.mode,'upgrade');
+    assert.equal(new Set(s.draft).size,3);
+    assert.ok(Engine.chooseUpgrade(s,s.draft[0]));
+    assert.equal(s.stage,(i+1)%10);
+    assert.equal(s.lap,Math.floor((i+1)/10));
+    assert.ok(s.weaponLevel<=5 && s.supportLevel<=5);
+    if(i===9) {
+      assert.notDeepEqual(s.stars,original);
+      assert.ok(s.timeLeft<Engine.ROUTES[0].time);
+    }
+  }
+  assert.equal(s.upgrades.length,39);
+  assert.equal(Engine.retire(s),true);
+  assert.equal(s.lossReason,'retire');
+  assert.equal(Engine.retire(s),false);
+  assert.equal(Engine.retire(Engine.create()),false);
+});
+
+test('a charge into the anchor exposes the warden, then the weakness expires', () => {
+  const s=stageFixture(3,[],'quill','normal');
+  const b=s.boss;
+  const dx=s.anchor.x-b.x, dy=s.anchor.y-b.y;
+  Object.assign(b,{attackTime:0,spawnTime:0});
+  Object.assign(s,{x:b.x+dx*1.45,y:b.y+dy*1.45,spawnIn:99,enemies:[],attackIn:99});
+  advance(s,1.6);
+  assert.equal(s.anchor,null);
+  assert.ok(b.exposed>2);
+  assert.equal(s.events.filter(e=>e.type==='break').length,1);
+  advance(s,3.3);
+  assert.equal(b.exposed,0);
+});
+
+test('a marked enemy gives credit for remaining HP only and no ordinary kill points after cargo fills', () => {
+  const s=Engine.create('ine',123);
+  s.cargo=s.required;
+  s.attackIn=0;
+  s.enemies=[Object.assign(s.enemies[0],{x:s.x+60,y:s.y,spawnTime:0,hp:1})];
+  advance(s,.2);
+  assert.equal(s.score,0);
+  assert.equal(s.stats.kills,1);
+  assert.deepEqual(s.contributions.bolt,{kills:1,damage:1});
+  assert.equal(s.charge,1);
+});
+
 test('each member and each difficulty can finish all ten mail routes and defeat three bosses through ordinary controls', () => {
   const runs = Engine.MEMBER_LIST.map(member => ({member,difficulty:'easy'}));
   runs.push({member:Engine.MEMBERS.viichan,difficulty:'normal'}, {member:Engine.MEMBERS.viichan,difficulty:'hard'});
@@ -548,48 +651,11 @@ test('each member and each difficulty can finish all ten mail routes and defeat 
         assert.equal(state.difficulty,difficulty);
         continue;
       }
-      const target = state.cargo >= state.required ? state.beacon : state.stars.toSorted((a, b) => Math.hypot(a.x - state.x, a.y - state.y) - Math.hypot(b.x - state.x, b.y - state.y))[0];
-      const dx = target.x - state.x, dy = target.y - state.y;
-      const distance = Math.hypot(dx, dy) || 1;
-      let ix = dx / distance, iy = dy / distance, closestEnemy = Infinity, dodge = false;
       if(state.boss) {
         seen.add(state.boss.kind);
         for(const h of state.hazards.filter(h=>h.source===state.boss.id)) patterns.add(state.boss.kind+'/'+h.kind);
-        const bx=state.boss.x-state.x,by=state.boss.y-state.y,range=Math.hypot(bx,by)||1;
-        if(state.cargo>=state.required || range<255) {
-          const radial=Math.max(-1,Math.min(1,(range-185)/65));
-          ix=(bx*radial-by*.55)/range; iy=(by*radial+bx*.55)/range;
-        }
       }
-      // A simple player follows letters, steers around nearby active enemies,
-      // and uses the two advertised controls; no simulation state is bypassed.
-      for (const enemy of state.enemies) {
-        if (enemy.spawnTime > 0 || enemy.stunTime > 0) continue;
-        const ex = state.x - enemy.x, ey = state.y - enemy.y;
-        const gap = Math.hypot(ex, ey) || 1;
-        closestEnemy = Math.min(closestEnemy, gap);
-        if (gap < 67) {
-          ix += ex / gap * (67 - gap) / 32;
-          iy += ey / gap * (67 - gap) / 32;
-        }
-      }
-      for(const h of state.hazards) {
-        const ex=state.x-h.x,ey=state.y-h.y,gap=Math.hypot(ex,ey)||1;
-        if(h.kind==='circle' && gap<h.radius+38 && h.delay<.7) { ix+=ex/gap*2.2; iy+=ey/gap*2.2; }
-        if(h.kind==='ring' && h.delay<.3 && gap>=h.innerRadius-12 && gap<h.radius+65) {
-          ix=ex/gap; iy=ey/gap;
-          dodge=true;
-        }
-        if(h.kind==='line') {
-          const side=-ex*Math.sin(h.angle)+ey*Math.cos(h.angle),ahead=ex*Math.cos(h.angle)+ey*Math.sin(h.angle);
-          if(ahead>0 && ahead<h.length && Math.abs(side)<h.width/2+30) {
-            ix-=Math.sin(h.angle)*Math.sign(side||1)*2; iy+=Math.cos(h.angle)*Math.sign(side||1)*2;
-          }
-        }
-      }
-      if (state.skillCooldown === 0 && (dodge || closestEnemy < 130 || ['jururu', 'lilpa'].includes(member.id) || state.hearts < 3)) Engine.skill(state);
-      Engine.update(state, 1/30, { x: ix, y: iy });
-      if (state.dashCooldown === 0 && (dodge || (!state.boss && (closestEnemy < 85 || distance > 150)))) Engine.dash(state);
+      steerCourier(state);
       for (const entity of [state, ...state.stars, ...state.enemies, ...(state.boss ? [state.boss] : [])]) {
         assert.ok(entity.x >= state.arena.bounds.left && entity.x <= state.arena.bounds.right);
         assert.ok(entity.y >= state.arena.bounds.top && entity.y <= state.arena.bounds.bottom);
@@ -601,6 +667,9 @@ test('each member and each difficulty can finish all ten mail routes and defeat 
     assert.ok(state.stats.letters >= 172);
     assert.equal(state.stats.bosses,3);
     assert.ok(state.stats.kills>10 && state.stats.shots>10);
+    assert.ok(state.stats.surges>0);
+    assert.ok(state.contributions[member.id].damage>0);
+    assert.equal(Object.values(state.contributions).reduce((sum,w)=>sum+w.kills,0),state.stats.kills);
     assert.equal(seen.size,3);
     assert.ok(patterns.has('warden/line') && patterns.has('siren/ring'));
     assert.ok(patterns.has('regent/line') || patterns.has('regent/circle'));

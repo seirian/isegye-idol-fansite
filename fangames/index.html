@@ -17,14 +17,17 @@
 <div class="dispatch-desk">
 <div class="hero">
 <canvas id="hero-background" aria-hidden="true"></canvas><div class="hero-shade"></div>
-<div class="hero-copy"><p class="eyebrow">STARRY POST</p><h1><small>이세돌</small>별빛 배송부</h1>
+<div class="hero-copy"><p class="eyebrow">STARRY POST　/　2.0</p><h1><small>이세돌</small>별빛 배송부</h1>
 <p class="story">마지막 무대로 가는 우편차가 끊겼다.<br>흩어진 편지를 싣고 열 곳의 우체통을 밝혀 줘!</p></div>
 <div class="hero-figure"><canvas id="hero-character" width="600" height="600" role="img" aria-label="아이네 배송부 캐릭터"></canvas></div>
 <div class="hero-bottom"><span>첫 발송지 <b id="first-stop">소인 광장</b></span><span class="postal-line"></span><span>최종 수령지 <b id="last-stop">마지막 환승역</b></span></div>
 </div>
-<div class="ticket"><div class="section-label"><h2>배송부 선택</h2><span>6명 중 1명</span></div><div id="roster" class="roster" role="group" aria-label="멤버 선택"></div>
+<div class="ticket"><div class="section-label"><h2>배송부 선택</h2><button type="button" class="text-button" id="journal-button" aria-haspopup="dialog">배송 도감 ↗</button></div><div id="roster" class="roster" role="group" aria-label="멤버 선택"></div>
 <div class="departure"><div class="member-heading"><strong id="member-name">아이네</strong><span id="member-skill">별빛 보호막</span></div>
 <p id="member-description"></p>
+<div class="arsenal"><canvas id="signature-icon" width="160" height="160" aria-hidden="true"></canvas><div><strong id="signature-name"></strong><p id="signature-info"></p></div></div>
+<div class="service" role="group" aria-label="운행 방식"><button type="button" aria-pressed="true" id="night-mode">야간 배송</button><button type="button" aria-pressed="false" id="endless-mode">무한 배송</button></div>
+<p id="mode-description"></p>
 <fieldset class="difficulty-picker" aria-describedby="difficulty-description"><legend>배송 난이도</legend><div id="difficulty-options"></div><p id="difficulty-description" aria-live="polite"></p></fieldset>
 <button class="primary-button" id="start-button" type="button" disabled>출발 준비 중…</button>
 <div class="departure-meta"><button class="text-button" id="how-button" type="button">플레이 방법</button><span id="best-label">첫 배달</span></div></div></div>
@@ -36,6 +39,7 @@
 <div class="hud"><div class="hud-time"><span>남은 시간</span><strong id="time-value">0<small>초</small></strong></div>
 <div class="hud-delivery"><div><span id="cargo-label">별빛 편지</span><strong id="cargo-value">0 / 0</strong></div><div class="cargo-track"><div id="cargo-fill"></div></div><strong id="objective">출발 준비 중</strong></div>
 <div class="hud-score"><span>배달 점수</span><strong id="score-value">0</strong><span id="hearts-value" aria-label="체력"></span></div></div>
+<div class="express-bar"><strong id="express-label">특급 배송</strong><progress id="express-meter" max="10" value="0" aria-label="소인 충전"></progress><span id="express-hint"></span><span id="wave-name"></span></div>
 <div class="boss-status" id="boss-status" hidden><div><b id="boss-name"></b><span id="boss-health"></span></div><progress id="boss-meter" aria-label="보스 남은 체력" max="1" value="1"></progress></div>
 <div class="arena-wrap" id="arena-wrap"><canvas id="arena" width="960" height="640" tabindex="0" aria-label="배달 게임판. 방향키 또는 WASD로 이동, Space로 대시, E로 특기, Escape로 일시정지. 가까운 적은 자동 공격합니다."></canvas>
 <div class="stage-arrival" id="stage-arrival" hidden><div><span id="arrival-index"></span><h2 id="arrival-title"></h2><p id="arrival-brief"></p></div></div>
@@ -52,8 +56,10 @@
 </div>
 <dialog id="how-dialog" aria-labelledby="help-title"><button class="dialog-close" id="close-how" aria-label="도움말과 설정 닫기">×</button><h2 id="help-title">도움말과 설정</h2>
 <div class="settings-controls"><label for="theme-setting">화면 테마</label><select id="theme-setting"><option value="system">기기 설정에 맞춤</option><option value="light">밝은 화면</option><option value="dark">어두운 화면</option></select></div>
-<h3>플레이 방법</h3><ol><li><strong>이동하면서 편지를 모아요.</strong><p>방향키·WASD, 터치 조이스틱 또는 방향 버튼으로 움직여요. 가까운 적은 자동으로 공격합니다.</p></li><li><strong>가방이 차면 우체통으로!</strong><p>화면에 표시된 수량을 채우고 우체통 가까이 가면 배달돼요. 목적지와 제한 시간은 구간마다 달라져요.</p></li><li><strong>봉쇄된 우체통을 열어요.</strong><p>4·7·10번째 배송지에서는 보스를 물리쳐야 해요. 예고된 공격을 피하거나 대시로 통과하세요. 멤버 특기는 E 또는 특기 버튼으로 사용해요.</p></li><li><strong>다음 구간을 준비해요.</strong><p>배달을 마치면 장비 하나를 골라 다음 배송지로 출발해요. 가방에서 장비의 효과와 진화 조합을 확인할 수 있어요.</p></li></ol>
-<details class="font-licenses"><summary>게임 글꼴과 라이선스</summary></details><p class="dialog-note">난이도별 최고 점수와 최근 배송 결과는 이 브라우저에 남아요.</p><button type="button" class="primary-button" id="ready-button">닫기</button></dialog>
+<h3>플레이 방법</h3><ol><li><strong>멤버마다 주 무기가 달라요.</strong><p>야간 배송은 열 곳을 배달하면 끝나요. 무한 배송은 한 바퀴마다 적이 강해지고 마감이 빨라져요. 일시정지에서 기록을 남기고 마칠 수 있어요.</p></li>
+<li><strong>소인 10칸을 채워 특급 배송!</strong><p>편지 한 통에 2칸, 일반 적 한 마리에 1칸을 얻어요. 가득 찬 뒤 편지를 주우면 3초간 무기가 강화돼요. 가방이 가득 차면 자동으로 발동해요.</p></li>
+<li><strong>황금 소포와 정예를 놓치지 마세요.</strong><p>쓰러뜨리면 하트를 하나 회복하고 특기를 바로 쓸 수 있어요. 황금 소포는 7초 뒤 사라져요. 빠르게 배달하거나 한 번도 맞지 않으면 추가 점수를 받아요.</p></li><li><strong>이동하면서 편지를 모아요.</strong><p>방향키·WASD, 터치 조이스틱 또는 방향 버튼으로 움직여요. 가까운 적은 자동으로 공격합니다.</p></li><li><strong>가방이 차면 우체통으로!</strong><p>화면에 표시된 수량을 채우고 우체통 가까이 가면 배달돼요. 목적지와 제한 시간은 구간마다 달라져요.</p></li><li><strong>봉쇄된 우체통을 열어요.</strong><p>4·7·10번째 배송지에서는 보스를 물리쳐야 해요. 예고된 공격을 피하거나 대시로 통과하세요. 멤버 특기는 E 또는 특기 버튼으로 사용해요.</p></li><li><strong>다음 구간을 준비해요.</strong><p>장비 세 개 중 하나를 골라요. 보조 무기는 한 판에 하나만 고를 수 있고 주 무기와 보조 무기는 각각 5단계까지 강화돼요. 조합에 맞는 장비를 얻으면 바로 진화해요.</p></li></ol>
+<details class="font-licenses"><summary>게임 글꼴과 라이선스</summary></details><p class="dialog-note">2.0 기록과 도감은 이 브라우저에 저장돼요. 이전 최고 점수는 따로 보관해요.</p><button type="button" class="primary-button" id="ready-button">닫기</button></dialog>
 <div class="sr-only" role="status" aria-live="polite" id="announcement"></div>
 <!--SCRIPT-->
 </body>
